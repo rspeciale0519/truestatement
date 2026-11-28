@@ -1,0 +1,107 @@
+/* TrueStatement design tokens. Framework-agnostic CSS variables.
+   Light theme = "Bond paper": cool record paper, iron-gall ink, oxblood seal.
+   Dark theme  = "Night desk": composed separately, not inverted.
+   Switch theme with  <html data-theme="dark">  (or class="dark"). */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --ts-paper: #ECEFF3;        /* app ground: cool bond paper */
+  --ts-sheet: #FBFCFD;        /* entries, sheets, inputs */
+  --ts-sunk: #E2E7EC;         /* wells, segmented control track, sunk rows */
+  --ts-rule: #CDD5DD;         /* hairlines between rows */
+  --ts-edge: #8693A1;         /* control boundaries (3:1 on sheet) */
+
+  /* Ink */
+  --ts-ink: #17212D;          /* primary text, primary button */
+  --ts-ink-2: #4A5866;        /* secondary text */
+  --ts-ink-on: #FBFCFD;       /* text on ink */
+
+  /* Seal (used only for sealing and sealed state) */
+  --ts-seal: #8C2433;         /* oxblood wax */
+  --ts-seal-deep: #6E1A27;
+  --ts-seal-fill: #8C2433;    /* Seal button and stamp fill */
+  --ts-seal-wash: #F6E7E9;
+  --ts-seal-on: #FFFFFF;
+
+  /* Semantic status */
+  --ts-verified: #24644A;     /* integrity ok, timestamp confirmed */
+  --ts-verified-wash: #E1EFE8;
+  --ts-later: #7F4D00;        /* "Recorded later" */
+  --ts-later-wash: #FBEFD9;
+  --ts-alert: #A3261B;        /* incidents, errors */
+  --ts-alert-wash: #FBE6E3;
+  --ts-focus: #1F5FA8;        /* focus ring */
+  --ts-selection: #CFE0F5;
+
+  /* Type */
+  --ts-font-ui: "Public Sans Variable", "Public Sans", ui-sans-serif, system-ui, sans-serif;
+  --ts-font-record: "Source Serif 4 Variable", "Source Serif 4", Georgia, "Times New Roman", serif;
+  --ts-text-sm: 0.8125rem;    /* 13px  meta, badges, captions */
+  --ts-text-base: 1rem;       /* 16px  body, inputs, buttons */
+  --ts-text-lg: 1.25rem;      /* 20px  section and day headings */
+  --ts-text-display: 1.875rem;/* 30px  screen title (exempt from body scale) */
+  --ts-leading-ui: 1.4;
+  --ts-leading-record: 1.6;   /* serif statement text gets more air */
+
+  /* Space (4px base) */
+  --ts-space-1: 4px;  --ts-space-2: 8px;  --ts-space-3: 12px; --ts-space-4: 16px;
+  --ts-space-5: 20px; --ts-space-6: 24px; --ts-space-8: 32px; --ts-space-10: 40px;
+  --ts-space-12: 48px;
+  --ts-gutter: 20px;          /* phone side margin */
+  --ts-touch: 44px;           /* minimum touch target */
+
+  /* Radius: hierarchy, not one value everywhere */
+  --ts-radius-control: 10px;  /* inputs, buttons */
+  --ts-radius-sheet: 14px;    /* entry sheets, panels */
+  --ts-radius-pill: 999px;    /* badges, segmented thumb only */
+
+  /* Elevation: shadow OR border, never both */
+  --ts-shadow-sheet: 0 1px 2px rgba(23, 33, 45, 0.06), 0 2px 8px -2px rgba(23, 33, 45, 0.08);
+  --ts-shadow-raised: 0 10px 30px -12px rgba(23, 33, 45, 0.28), 0 2px 6px rgba(23, 33, 45, 0.08);
+
+  /* Motion */
+  --ts-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ts-ease-press: cubic-bezier(0.55, 0, 0.75, 0.2);   /* seal travelling down */
+  --ts-ease-settle: cubic-bezier(0.34, 1.36, 0.64, 1); /* tiny overshoot on seal impact */
+  --ts-dur-quick: 140ms;      /* press, toggle */
+  --ts-dur-base: 220ms;       /* sheets, filters, expand */
+  --ts-dur-seal: 1600ms;      /* full seal moment */
+}
+
+:root[data-theme="dark"], .dark {
+  color-scheme: dark;
+  --ts-paper: #0D131A;
+  --ts-sheet: #172029;
+  --ts-sunk: #0F161D;
+  --ts-rule: #283441;
+  --ts-edge: #6B7988;
+  --ts-ink: #E7EBEF;
+  --ts-ink-2: #A2AEBA;
+  --ts-ink-on: #0D131A;
+  --ts-seal: #E58A96;
+  --ts-seal-deep: #6E1F2B;
+  --ts-seal-fill: #A93847;
+  --ts-seal-wash: #2B1A1F;
+  --ts-seal-on: #FFFFFF;
+  --ts-verified: #80C9A6;
+  --ts-verified-wash: #15261F;
+  --ts-later: #EDBB66;
+  --ts-later-wash: #2A2214;
+  --ts-alert: #F2948A;
+  --ts-alert-wash: #2D1816;
+  --ts-focus: #7EB2F0;
+  --ts-selection: #24456B;
+  --ts-shadow-sheet: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 2px 10px -4px rgba(0, 0, 0, 0.6);
+  --ts-shadow-raised: 0 16px 40px -14px rgba(0, 0, 0, 0.8);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --ts-dur-quick: 0ms; --ts-dur-base: 0ms; --ts-dur-seal: 0ms; }
+}
+
+/* Browser surfaces carry the design too */
+::selection { background: var(--ts-selection); color: var(--ts-ink); }
+:where(input, textarea) { caret-color: var(--ts-seal-deep); }
+.dark :where(input, textarea), [data-theme="dark"] :where(input, textarea) { caret-color: var(--ts-seal); }

@@ -1,0 +1,21 @@
+@import "tailwindcss";
+@import "./tokens.css";
+@import "./tailwind-theme.css";
+
+@source "../components";
+@source "../app";
+
+:root {
+  --ts-font-ui: var(--font-public-sans), "Public Sans", ui-sans-serif, system-ui, sans-serif;
+  --ts-font-record: var(--font-source-serif), "Source Serif 4", Georgia, "Times New Roman", serif;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  background: var(--ts-paper);
+  color: var(--ts-ink);
+}
