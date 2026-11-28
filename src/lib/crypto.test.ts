@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest";
+import {
+  decryptBytes,
+  decryptJson,
+  deriveKey,
+  encryptBytes,
+  encryptJson,
+  randomBytes,
+  verifyPassphrase,
+  makeVerifier,
+} from "./crypto";
+import { utf8Decode, utf8Encode } from "./bytes";
+
+describe("encrypt/decrypt", () => {
+  it("round-trips bytes and JSON", async () => {
+    const key = await deriveKey("correct horse battery", randomBytes(16), 1000);
+    const blob = await encryptBytes(key, utf8Encode("hello records"));
+    expect(utf8Decode(await decryptBytes(key, blob))).toBe("hello records");
+    const json = await encryptJson(key, { n: 3, ok: true });
+    expect(await decryptJson<{ n: number; ok: boolean }>(key, json)).toEqual({ n: 3, ok: true });
+  });
+
+  it("fails with the wrong passphrase", async () => {
+    const salt = randomBytes(16);
+    const key = await deriveKey("alpha", salt, 1000);
+    const other = await deriveKey("beta", salt, 1000);
+    const blob = await encryptBytes(key, utf8Encode("secret"));
+    await expect(decryptBytes(other, blob)).rejects.toThrow();
+    const verifier = await makeVerifier(key);
+    expect(await verifyPassphrase(key, verifier)).toBe(true);
+    expect(await verifyPassphrase(other, verifier)).toBe(false);
+  });
+});

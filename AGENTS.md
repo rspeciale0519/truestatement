@@ -4,17 +4,18 @@
 TrueStatement is a private, single-user parenting record app (a phone-friendly PWA). You log events, attach files, and each saved entry is sealed into a SHA-256 hash chain: append-only, with corrections added beside the original. It has free independent timestamps (OpenTimestamps or a public RFC 3161 TSA), an integrity check, search, and a PDF export with a verification appendix. Data lives local-first in the browser (IndexedDB), with an end-to-end encrypted backup copy on a free hosted database. Stack: Next.js + TypeScript on Vercel. Open source; record-keeping only, not legal advice.
 
 ## Setup and build commands
-- Install: `TODO: confirm` (pnpm expected)
-- Dev server: `TODO: confirm`
-- Build: `TODO: confirm`
-- Env vars needed (names only): `TODO: confirm`; source: Vercel env / local `.env.local` (never committed). See `.env.example`.
+- Install: `pnpm install`
+- Dev server: `pnpm dev`
+- Build: `pnpm build` (start with `pnpm start`)
+- Env vars needed (names only): `RFC3161_TSA_URL`, `OTS_CALENDAR_URLS`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SYNC_SECRET`; source: Vercel env / local `.env.local` (never committed). See `.env.example`. All are optional; the app runs fully offline without them.
 
 ## Code style
-- TypeScript strict. Formatter and linter: `TODO: confirm`.
+- TypeScript strict. Formatter and linter: ESLint (`eslint-config-next`). Run `pnpm lint`.
+- UI: Tailwind v4 with design tokens in `src/app/globals.css` (`@theme inline`). Keep components in `src/components` and logic in `src/lib`. Do not polish visuals; a separate design pass will reskin tokens and components.
 
 ## Testing
-- Lint/typecheck: `TODO: confirm`
-- Unit: `TODO: confirm`   E2E: `TODO: confirm`
+- Lint/typecheck: `pnpm lint` and `pnpm typecheck`
+- Unit: `pnpm test` (Vitest). E2E: `pnpm test:e2e` (Playwright).
 - Add or update tests for the code you change; all checks green before a PR.
 
 ## Security
@@ -39,3 +40,4 @@ TrueStatement is a private, single-user parenting record app (a phone-friendly P
 
 ## Gotchas
 - 2026-11-28: Inspired by documented.co. Never copy its name, logo, or wording.
+- UI polish is a follow-up. Tokens live in `src/app/globals.css`; keep logic out of presentational components.

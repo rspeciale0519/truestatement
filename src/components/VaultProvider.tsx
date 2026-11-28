@@ -1,0 +1,332 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { decryptBackup } from "@/lib/backup";
+import { appendSealed, lastHash, sealEntry, verifyChain } from "@/lib/chain";
+import { loadFile, loadMeta, saveChildren, saveDraft, saveEntries, saveFile, saveSettings } from "@/lib/db";
+import { assertFileCount, metaFromFile } from "@/lib/files";
+import { buildRecordPdf } from "@/lib/pdf";
+import { uploadSnapshot } from "@/lib/sync";
+import { stampHash } from "@/lib/timestamps";
+import type { Attestation, Child, Draft, IntegrityReport, SealedEntry, Settings, VaultMeta } from "@/lib/types";
+import { emptyDraft } from "@/lib/draft";
+import { createVault, exportEncryptedBackup, restoreSnapshot, unlockVault, type OpenVault } from "@/lib/vault";
+import { VaultContext, type VaultContextValue, type VaultStatus } from "./VaultContext";
+
+const emptySettings: Settings = {
+  displayName: "",
+  syncEnabled: false,
+  timestampPref: "opentimestamps",
+};
+
+export function VaultProvider({ children }: { children: React.ReactNode }) {
+  const open = useRef<OpenVault | null>(null);
+  const urls = useRef<Record<string, string>>({});
+  const [status, setStatus] = useState<VaultStatus>("loading");
+  const [error, setError] = useState<string | null>(null);
+  const [meta, setMeta] = useState<VaultMeta | null>(null);
+  const [entries, setEntries] = useState<SealedEntry[]>([]);
+  const [kids, setKids] = useState<Child[]>([]);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [settings, setSettings] = useState<Settings>(emptySettings);
+  const [integrity, setIntegrity] = useState<IntegrityReport | null>(null);
+
+  const publish = useCallback((vault: OpenVault) => {
+    open.current = vault;
+    setMeta(vault.meta);
+    setEntries(vault.entries);
+    setKids(vault.children);
+    setDraft(vault.draft);
+    setSettings(vault.settings);
+  }, []);
+
+  useEffect(() => {
+    loadMeta().then((found) => setStatus(found ? "locked" : "setup"));
+  }, []);
+
+  const setup = useCallback(async (passphrase: string, displayName: string) => {
+    setError(null);
+    const vault = await createVault(passphrase, displayName);
+    publish(vault);
+    setStatus("unlocked");
+  }, [publish]);
+
+  const unlock = useCallback(async (passphrase: string) => {
+    setError(null);
+    try {
+      const vault = await unlockVault(passphrase);
+      publish(vault);
+      setStatus("unlocked");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not unlock");
+      throw err;
+    }
+  }, [publish]);
+
+  const lock = useCallback(() => {
+    open.current = null;
+    Object.values(urls.current).forEach((url) => URL.revokeObjectURL(url));
+    urls.current = {};
+    setEntries([]);
+    setKids([]);
+    setDraft(null);
+    setIntegrity(null);
+    setStatus("locked");
+  }, []);
+
+  const persistDraft = useCallback(async (next: Draft | null) => {
+    const vault = open.current;
+    if (!vault) return;
+    await saveDraft(vault.key, next);
+    vault.draft = next;
+    setDraft(next);
+  }, []);
+
+  const addFiles = useCallback(async (files: File[]) => {
+    const vault = open.current;
+    if (!vault) return;
+    const current = vault.draft ?? emptyDraft();
+    assertFileCount(current.attachments.length, files.length);
+    const added = [];
+    for (const file of files) {
+      const id = crypto.randomUUID();
+      const meta = await metaFromFile(file, {
+        id,
+        name: file.name,
+        mimeType: file.type,
+        lastModified: file.lastModified,
+      });
+      await saveFile(vault.key, id, file);
+      added.push(meta);
+    }
+    await persistDraft({
+      ...current,
+      attachments: [...current.attachments, ...added],
+      updatedAt: new Date().toISOString(),
+    });
+  }, [persistDraft]);
+
+  const removeFile = useCallback(async (id: string) => {
+    const vault = open.current;
+    if (!vault?.draft) return;
+    await persistDraft({
+      ...vault.draft,
+      attachments: vault.draft.attachments.filter((a) => a.id !== id),
+      updatedAt: new Date().toISOString(),
+    });
+  }, [persistDraft]);
+
+  const fileUrl = useCallback(async (attachmentId: string, mimeType: string) => {
+    const vault = open.current;
+    if (!vault) return undefined;
+    if (urls.current[attachmentId]) return urls.current[attachmentId];
+    const bytes = await loadFile(vault.key, attachmentId);
+    if (!bytes) return undefined;
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mimeType }));
+    urls.current[attachmentId] = url;
+    return url;
+  }, []);
+
+  const seal = useCallback(async (attestation?: Attestation) => {
+    const vault = open.current;
+    if (!vault?.draft) {
+      throw new Error("Nothing to seal");
+    }
+    const original = vault.draft.correctsId
+      ? vault.entries.find((e) => e.payload.id === vault.draft?.correctsId)
+      : undefined;
+    const occurredAt = new Date(vault.draft.occurredAt);
+    const sealedAt = attestation ? new Date(attestation.sealedAt) : new Date();
+    const sealed = await sealEntry({
+      payload: {
+        id: vault.draft.id,
+        body: vault.draft.body,
+        category: vault.draft.category,
+        childIds: vault.draft.childIds,
+        people: vault.draft.people.filter((p) => p.name.trim()),
+        occurredAt: occurredAt.toISOString(),
+        place: vault.draft.place.trim() || undefined,
+        incident: vault.draft.incident,
+        isImport: vault.draft.isImport,
+        importSource: vault.draft.importSource.trim() || undefined,
+        attachmentIds: vault.draft.attachments.map((a) => a.id),
+        correctsId: vault.draft.correctsId,
+      },
+      attachments: vault.draft.attachments,
+      prevHash: lastHash(vault.entries),
+      sealedAt,
+      attestation,
+      originalOccurredAt: original ? new Date(original.payload.occurredAt) : undefined,
+    });
+    const next = appendSealed(vault.entries, sealed);
+    await saveEntries(vault.key, next);
+    await saveDraft(vault.key, null);
+    vault.entries = next;
+    vault.draft = null;
+    setEntries(next);
+    setDraft(null);
+    stampHash(sealed.hash, vault.settings.timestampPref)
+      .then(async (timestamp) => {
+        const current = open.current;
+        if (!current) return;
+        const updated = current.entries.map((entry) =>
+          entry.hash === sealed.hash ? { ...entry, timestamp } : entry,
+        );
+        await saveEntries(current.key, updated);
+        current.entries = updated;
+        setEntries(updated);
+      })
+      .catch(() => undefined);
+    return sealed;
+  }, []);
+
+  const addChild = useCallback(async (name: string, bornOn?: string) => {
+    const vault = open.current;
+    if (!vault) return;
+    const next = [...vault.children, { id: crypto.randomUUID(), name: name.trim(), bornOn }];
+    await saveChildren(vault.key, next);
+    vault.children = next;
+    setKids(next);
+  }, []);
+
+  const removeChild = useCallback(async (id: string) => {
+    const vault = open.current;
+    if (!vault) return;
+    const next = vault.children.filter((c) => c.id !== id);
+    await saveChildren(vault.key, next);
+    vault.children = next;
+    setKids(next);
+  }, []);
+
+  const saveSettingsCb = useCallback(async (next: Settings) => {
+    const vault = open.current;
+    if (!vault) return;
+    await saveSettings(vault.key, next);
+    vault.settings = next;
+    setSettings(next);
+  }, []);
+
+  const runIntegrity = useCallback(async () => {
+    const vault = open.current;
+    if (!vault) throw new Error("Locked");
+    const fileBytes: Record<string, Uint8Array> = {};
+    for (const entry of vault.entries) {
+      for (const attachment of entry.attachments) {
+        const bytes = await loadFile(vault.key, attachment.id);
+        if (bytes) fileBytes[attachment.id] = bytes;
+      }
+    }
+    const report = await verifyChain(vault.entries, fileBytes);
+    setIntegrity(report);
+    return report;
+  }, []);
+
+  const exportPdf = useCallback(async (selected: SealedEntry[]) => {
+    const vault = open.current;
+    if (!vault) throw new Error("Locked");
+    const fileBytes: Record<string, Uint8Array> = {};
+    for (const entry of selected) {
+      for (const attachment of entry.attachments) {
+        const bytes = await loadFile(vault.key, attachment.id);
+        if (bytes) fileBytes[attachment.id] = bytes;
+      }
+    }
+    return buildRecordPdf({
+      entries: selected,
+      children: vault.children,
+      rangeLabel: selected.length === 1 ? "Single entry" : `${selected.length} entries`,
+      generatedAt: new Date().toISOString(),
+      fileBytes,
+    });
+  }, []);
+
+  const exportBackup = useCallback(async (passphrase: string) => {
+    const vault = open.current;
+    if (!vault) throw new Error("Locked");
+    const backup = await exportEncryptedBackup(vault, passphrase);
+    return new Blob([JSON.stringify(backup)], { type: "application/json" });
+  }, []);
+
+  const restoreBackup = useCallback(async (passphrase: string, file: File) => {
+    const parsed = JSON.parse(await file.text());
+    const snapshot = await decryptBackup(passphrase, parsed);
+    const vault = await unlockVault(passphrase).catch(() => createVault(passphrase, snapshot.settings.displayName));
+    await restoreSnapshot(vault.key, vault.meta, snapshot);
+    const reopened = await unlockVault(passphrase);
+    publish(reopened);
+    setStatus("unlocked");
+  }, [publish]);
+
+  const syncNow = useCallback(async (passphrase: string) => {
+    const vault = open.current;
+    if (!vault) throw new Error("Locked");
+    const backup = await exportEncryptedBackup(vault, passphrase);
+    const result = await uploadSnapshot(backup);
+    if (result.ok) {
+      const next = { ...vault.settings, lastSyncAt: new Date().toISOString() };
+      await saveSettings(vault.key, next);
+      vault.settings = next;
+      setSettings(next);
+    }
+    return result.message;
+  }, []);
+
+  const value = useMemo<VaultContextValue>(
+    () => ({
+      status,
+      error,
+      meta,
+      entries,
+      children: kids,
+      draft,
+      settings,
+      integrity,
+      setup,
+      unlock,
+      lock,
+      persistDraft,
+      addFiles,
+      removeFile,
+      fileUrl,
+      seal,
+      addChild,
+      removeChild,
+      saveSettings: saveSettingsCb,
+      runIntegrity,
+      exportPdf,
+      exportBackup,
+      restoreBackup,
+      syncNow,
+    }),
+    [
+      status,
+      error,
+      meta,
+      entries,
+      kids,
+      draft,
+      settings,
+      integrity,
+      setup,
+      unlock,
+      lock,
+      persistDraft,
+      addFiles,
+      removeFile,
+      fileUrl,
+      seal,
+      addChild,
+      removeChild,
+      saveSettingsCb,
+      runIntegrity,
+      exportPdf,
+      exportBackup,
+      restoreBackup,
+      syncNow,
+    ],
+  );
+
+  return <VaultContext.Provider value={value}>{children}</VaultContext.Provider>;
+}
+
+export { emptyDraft };
