@@ -1,0 +1,94 @@
+/* Tailwind CSS v4 theme. In app/globals.css:
+     @import "tailwindcss";
+     @import "./tokens.css";          (copy of design-system/tokens.css)
+     @import "./tailwind-theme.css";
+     @source "../components/truestatement";   (where the components live)
+   Dark mode follows  <html data-theme="dark">  or  class="dark". */
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));
+
+@theme inline {
+  --color-*: initial;
+  --color-paper: var(--ts-paper);
+  --color-sheet: var(--ts-sheet);
+  --color-sunk: var(--ts-sunk);
+  --color-rule: var(--ts-rule);
+  --color-edge: var(--ts-edge);
+  --color-ink: var(--ts-ink);
+  --color-ink-2: var(--ts-ink-2);
+  --color-ink-on: var(--ts-ink-on);
+  --color-seal: var(--ts-seal);
+  --color-seal-deep: var(--ts-seal-deep);
+  --color-seal-fill: var(--ts-seal-fill);
+  --color-seal-wash: var(--ts-seal-wash);
+  --color-seal-on: var(--ts-seal-on);
+  --color-verified: var(--ts-verified);
+  --color-verified-wash: var(--ts-verified-wash);
+  --color-later: var(--ts-later);
+  --color-later-wash: var(--ts-later-wash);
+  --color-alert: var(--ts-alert);
+  --color-alert-wash: var(--ts-alert-wash);
+  --color-focus: var(--ts-focus);
+  --color-transparent: transparent;
+  --color-white: #fff;
+  --color-black: #000;
+
+  --font-*: initial;
+  --font-ui: var(--ts-font-ui);
+  --font-record: var(--ts-font-record);
+
+  /* Three body sizes plus one display size. Nothing else. */
+  --text-*: initial;
+  --text-sm: var(--ts-text-sm);
+  --text-sm--line-height: 1.35;
+  --text-base: var(--ts-text-base);
+  --text-base--line-height: var(--ts-leading-ui);
+  --text-lg: var(--ts-text-lg);
+  --text-lg--line-height: 1.3;
+  --text-display: var(--ts-text-display);
+  --text-display--line-height: 1.15;
+  --text-display--letter-spacing: -0.02em;
+
+  --radius-control: var(--ts-radius-control);
+  --radius-sheet: var(--ts-radius-sheet);
+  --radius-pill: var(--ts-radius-pill);
+
+  --shadow-sheet: var(--ts-shadow-sheet);
+  --shadow-raised: var(--ts-shadow-raised);
+
+  --ease-out: var(--ts-ease-out);
+  --ease-press: var(--ts-ease-press);
+  --ease-settle: var(--ts-ease-settle);
+
+  --spacing-touch: var(--ts-touch);
+  --spacing-gutter: var(--ts-gutter);
+}
+
+@layer base {
+  html { background: var(--ts-paper); color: var(--ts-ink); font-family: var(--ts-font-ui); -webkit-font-smoothing: antialiased; font-size: 100%; }
+  body { font-size: var(--ts-text-base); line-height: var(--ts-leading-ui); }
+  /* Native appearance + color-scheme:dark paints a light buttonface that ignores bg-* tokens. */
+  button { appearance: none; background-color: transparent; color: inherit; }
+  :focus-visible { outline: 2px solid var(--ts-focus); outline-offset: 2px; border-radius: 6px; }
+  .tnum { font-variant-numeric: tabular-nums; }
+  /* Native date/time pickers: keep the native picker, hide its glyph, make the whole field the tap target. */
+  input[type="date"], input[type="time"] { position: relative; }
+  input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webkit-calendar-picker-indicator {
+    position: absolute; inset: 0; width: auto; height: auto; opacity: 0; cursor: pointer;
+  }
+  .record-text { font-family: var(--ts-font-record); line-height: var(--ts-leading-record); font-optical-sizing: auto; }
+}
+
+/* Seal moment keyframes (used by <SealAnimation/>) */
+@keyframes ts-sheet-settle { 0% { transform: translateY(0) scale(1); } 100% { transform: translateY(6px) scale(0.985); } }
+@keyframes ts-seal-drop {
+  0%   { transform: translateY(-46px) scale(1.5); opacity: 0; filter: blur(4px); }
+  55%  { transform: translateY(0) scale(1.0); opacity: 1; filter: blur(0); }
+  70%  { transform: translateY(0) scale(0.94); }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+@keyframes ts-seal-ring { from { stroke-dashoffset: var(--ts-ring-len, 600); } to { stroke-dashoffset: 0; } }
+@keyframes ts-seal-text { from { opacity: 0; letter-spacing: 0.4em; } to { opacity: 1; letter-spacing: 0.08em; } }
+@keyframes ts-impact { 0% { transform: scale(0.6); opacity: 0.45; } 100% { transform: scale(1.7); opacity: 0; } }
+@keyframes ts-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes ts-press-shadow { 0% { box-shadow: 0 0 0 rgba(0,0,0,0); } 60% { box-shadow: 0 1px 1px rgba(0,0,0,.25); } 100% { box-shadow: 0 6px 16px -6px rgba(110,26,39,.5); } }

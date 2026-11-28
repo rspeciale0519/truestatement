@@ -1,7 +1,7 @@
-export function Disclaimer({ compact = false }: { compact?: boolean }) {
+export function Disclaimer({ compact }: { compact?: boolean }) {
   return (
-    <p className={compact ? "text-xs text-muted" : "text-sm text-muted"}>
-      Record-keeping only. Not legal advice. A forgotten passphrase cannot be recovered.
+    <p className={compact ? "text-sm text-ink-2" : "text-sm text-ink-2"}>
+      TrueStatement keeps a private record. It is not legal advice and does not replace a lawyer.
     </p>
   );
 }

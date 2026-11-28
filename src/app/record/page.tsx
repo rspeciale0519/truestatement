@@ -3,17 +3,25 @@
 import { useMemo, useState } from "react";
 import { Disclaimer } from "@/components/Disclaimer";
 import { useVault } from "@/components/VaultContext";
-import { Button, Card, Hint, Input, Label, Page } from "@/components/ui";
-import { CATEGORIES, type Category } from "@/lib/types";
-import { categoryLabel } from "@/lib/format";
+import { Button } from "@/components/ts/Button";
+import { ScreenTitle } from "@/components/ts/TopBar";
+import { TextInput } from "@/components/ts/Field";
+import { CATEGORIES, type CategoryId } from "@/components/ts/types";
+import { cn } from "@/components/ts/cn";
+import { Check } from "lucide-react";
+
+const PREVIEW_COUNT = 5;
 
 export default function RecordPage() {
-  const { entries, exportPdf, exportBackup, restoreBackup } = useVault();
+  const { entries, exportRecord, exportBackup, restoreBackup } = useVault();
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [selected, setSelected] = useState<Category[]>([...CATEGORIES]);
+  const [selected, setSelected] = useState<CategoryId[]>(CATEGORIES.map((c) => c.id));
+  const [expanded, setExpanded] = useState(false);
   const [passphrase, setPassphrase] = useState("");
   const [message, setMessage] = useState<string | null>(null);
+
+  const visible = expanded ? CATEGORIES : CATEGORIES.slice(0, PREVIEW_COUNT);
 
   const filtered = useMemo(() => {
     return entries.filter((entry) => {
@@ -25,8 +33,15 @@ export default function RecordPage() {
     });
   }, [entries, selected, from, to]);
 
-  function download(bytes: Blob, name: string) {
-    const url = URL.createObjectURL(bytes);
+  function toggle(id: CategoryId) {
+    setSelected((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    );
+  }
+
+  function download(data: Blob | Uint8Array, name: string, type: string) {
+    const blob = data instanceof Blob ? data : new Blob([data as BlobPart], { type });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = name;
@@ -36,8 +51,9 @@ export default function RecordPage() {
 
   async function onPdf() {
     setMessage(null);
-    const bytes = await exportPdf(filtered);
-    download(new Blob([bytes as BlobPart], { type: "application/pdf" }), "truestatement-record.pdf");
+    const { pdf, json } = await exportRecord(filtered);
+    download(pdf, "truestatement-record.pdf", "application/pdf");
+    download(json, "truestatement-record.json", "application/json");
   }
 
   async function onBackup() {
@@ -47,7 +63,7 @@ export default function RecordPage() {
       return;
     }
     const blob = await exportBackup(passphrase);
-    download(blob, "truestatement-backup.json");
+    download(blob, "truestatement-backup.json", "application/json");
   }
 
   async function onRestore(file: File | undefined) {
@@ -61,67 +77,95 @@ export default function RecordPage() {
   }
 
   return (
-    <Page title="Record">
-      <Card>
-        <h2 className="mb-3 font-medium">PDF export</h2>
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <Label>From</Label>
-            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-          </div>
-          <div>
-            <Label>To</Label>
-            <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-          </div>
-        </div>
-        <fieldset className="mt-3 grid grid-cols-2 gap-1">
-          {CATEGORIES.map((category) => (
-            <label key={category} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={selected.includes(category)}
-                onChange={(e) =>
-                  setSelected((current) =>
-                    e.target.checked ? [...current, category] : current.filter((c) => c !== category),
-                  )
-                }
-              />
-              {categoryLabel(category)}
+    <div className="mx-auto max-w-lg">
+      <ScreenTitle>Record</ScreenTitle>
+      <div className="flex flex-col gap-6 px-gutter pb-10">
+        <section className="rounded-sheet bg-sheet p-5 shadow-sheet">
+          <h2 className="text-lg font-semibold text-ink">Export PDF</h2>
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <label className="text-sm font-semibold text-ink">
+              From
+              <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="mt-1 block w-full" />
             </label>
-          ))}
-        </fieldset>
-        <Button className="mt-3" type="button" onClick={() => void onPdf()} data-testid="export-pdf">
-          Export PDF
-        </Button>
-        <Hint>{filtered.length} entries in this range. Images are embedded; other files are listed with hashes.</Hint>
-      </Card>
-      <Card>
-        <h2 className="mb-3 font-medium">Encrypted backup</h2>
-        <Label>Passphrase</Label>
-        <Input
-          type="password"
-          value={passphrase}
-          onChange={(e) => setPassphrase(e.target.value)}
-          data-testid="backup-passphrase"
-        />
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button type="button" variant="secondary" onClick={() => void onBackup()} data-testid="export-backup">
-            Download backup
+            <label className="text-sm font-semibold text-ink">
+              To
+              <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 block w-full" />
+            </label>
+          </div>
+          <p className="mt-4 text-sm font-semibold text-ink">Categories</p>
+          <ul className="mt-2 divide-y divide-rule">
+            {visible.map((category) => {
+              const on = selected.includes(category.id);
+              return (
+                <li key={category.id}>
+                  <button
+                    type="button"
+                    onClick={() => toggle(category.id)}
+                    className="flex min-h-touch w-full items-center justify-between gap-3 py-2 text-left"
+                  >
+                    <span className="flex items-center gap-2 text-base text-ink">
+                      <category.icon size={16} aria-hidden />
+                      {category.label}
+                    </span>
+                    <span
+                      className={cn(
+                        "grid h-6 w-6 place-items-center rounded-[6px] border-2",
+                        on ? "border-ink bg-ink text-ink-on" : "border-edge",
+                      )}
+                    >
+                      {on && <Check size={14} strokeWidth={3} />}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {!expanded && (
+            <button
+              type="button"
+              onClick={() => setExpanded(true)}
+              className="mt-2 min-h-touch text-sm font-semibold text-ink underline underline-offset-4"
+            >
+              Show 4 more
+            </button>
+          )}
+          <Button className="mt-4 min-h-[52px]" block onClick={() => void onPdf()} data-testid="export-pdf">
+            Export PDF
           </Button>
-          <label className="inline-flex cursor-pointer items-center rounded-full border border-border px-4 py-2 text-sm">
-            Restore backup
-            <input
-              type="file"
-              accept="application/json"
-              className="hidden"
-              onChange={(e) => void onRestore(e.target.files?.[0])}
-            />
-          </label>
-        </div>
-        {message && <p className="mt-2 text-sm">{message}</p>}
-        <Hint>The backup is ciphertext. A forgotten passphrase means unrecoverable data.</Hint>
-      </Card>
-      <Disclaimer />
-    </Page>
+          <p className="mt-2 text-sm text-ink-2">
+            {filtered.length} {filtered.length === 1 ? "entry" : "entries"} in this range. A verification JSON
+            ships with the PDF.
+          </p>
+        </section>
+
+        <section className="rounded-sheet bg-sheet p-5 shadow-sheet">
+          <h2 className="text-lg font-semibold text-ink">Encrypted backup</h2>
+          <TextInput
+            label="Passphrase"
+            type="password"
+            value={passphrase}
+            onChange={(e) => setPassphrase(e.target.value)}
+            data-testid="backup-passphrase"
+          />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button type="button" variant="secondary" onClick={() => void onBackup()} data-testid="export-backup">
+              Download backup
+            </Button>
+            <label className="inline-flex min-h-touch cursor-pointer items-center rounded-control border border-edge px-4 text-sm font-semibold">
+              Restore backup
+              <input
+                type="file"
+                accept="application/json"
+                className="hidden"
+                onChange={(e) => void onRestore(e.target.files?.[0])}
+              />
+            </label>
+          </div>
+          {message && <p className="mt-2 text-sm">{message}</p>}
+          <p className="mt-2 text-sm text-ink-2">The backup is ciphertext. A forgotten passphrase means unrecoverable data.</p>
+        </section>
+        <Disclaimer />
+      </div>
+    </div>
   );
 }

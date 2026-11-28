@@ -5,6 +5,7 @@ import { decryptBackup } from "@/lib/backup";
 import { appendSealed, lastHash, sealEntry, verifyChain } from "@/lib/chain";
 import { loadFile, loadMeta, saveChildren, saveDraft, saveEntries, saveFile, saveSettings } from "@/lib/db";
 import { assertFileCount, metaFromFile } from "@/lib/files";
+import { buildVerificationExport } from "@/lib/export-json";
 import { buildRecordPdf } from "@/lib/pdf";
 import { uploadSnapshot } from "@/lib/sync";
 import { stampHash } from "@/lib/timestamps";
@@ -18,7 +19,10 @@ const emptySettings: Settings = {
   displayName: "",
   syncEnabled: false,
   timestampPref: "opentimestamps",
+  appearance: "system",
 };
+
+const IDLE_LOCK_MS = 5 * 60 * 1000;
 
 export function VaultProvider({ children }: { children: React.ReactNode }) {
   const open = useRef<OpenVault | null>(null);
@@ -75,6 +79,21 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     setIntegrity(null);
     setStatus("locked");
   }, []);
+
+  useEffect(() => {
+    if (status !== "unlocked") return;
+    let timer = window.setTimeout(() => lock(), IDLE_LOCK_MS);
+    const bump = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => lock(), IDLE_LOCK_MS);
+    };
+    const events: Array<keyof WindowEventMap> = ["pointerdown", "keydown"];
+    events.forEach((name) => window.addEventListener(name, bump));
+    return () => {
+      window.clearTimeout(timer);
+      events.forEach((name) => window.removeEventListener(name, bump));
+    };
+  }, [status, lock]);
 
   const persistDraft = useCallback(async (next: Draft | null) => {
     const vault = open.current;
@@ -237,14 +256,74 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         if (bytes) fileBytes[attachment.id] = bytes;
       }
     }
+    const generatedAt = new Date().toISOString();
+    const report = await verifyChain(selected, fileBytes);
+    const verification = await buildVerificationExport({
+      entries: selected,
+      children: vault.children,
+      owner: vault.settings.displayName || "Unnamed",
+      generatedAt,
+      report,
+    });
     return buildRecordPdf({
       entries: selected,
       children: vault.children,
-      rangeLabel: selected.length === 1 ? "Single entry" : `${selected.length} entries`,
-      generatedAt: new Date().toISOString(),
+      owner: vault.settings.displayName || "Unnamed",
+      generatedAt,
       fileBytes,
+      report,
+      exportHash: verification.hash,
     });
   }, []);
+
+  const exportRecord = useCallback(async (selected: SealedEntry[]) => {
+    const vault = open.current;
+    if (!vault) throw new Error("Locked");
+    const fileBytes: Record<string, Uint8Array> = {};
+    for (const entry of selected) {
+      for (const attachment of entry.attachments) {
+        const bytes = await loadFile(vault.key, attachment.id);
+        if (bytes) fileBytes[attachment.id] = bytes;
+      }
+    }
+    const generatedAt = new Date().toISOString();
+    const report = await verifyChain(selected, fileBytes);
+    const verification = await buildVerificationExport({
+      entries: selected,
+      children: vault.children,
+      owner: vault.settings.displayName || "Unnamed",
+      generatedAt,
+      report,
+    });
+    const pdf = await buildRecordPdf({
+      entries: selected,
+      children: vault.children,
+      owner: vault.settings.displayName || "Unnamed",
+      generatedAt,
+      fileBytes,
+      report,
+      exportHash: verification.hash,
+    });
+    return {
+      pdf,
+      json: new Blob([verification.json], { type: "application/json" }),
+      jsonHash: verification.hash,
+    };
+  }, []);
+
+  const retryTimestamp = useCallback(async (entryHash: string) => {
+    return enqueue(async () => {
+      const vault = open.current;
+      if (!vault) return;
+      const timestamp = await stampHash(entryHash, vault.settings.timestampPref);
+      const updated = vault.entries.map((entry) =>
+        entry.hash === entryHash ? { ...entry, timestamp } : entry,
+      );
+      await saveEntries(vault.key, updated);
+      vault.entries = updated;
+      setEntries(updated);
+    });
+  }, [enqueue]);
 
   const exportBackup = useCallback(async (passphrase: string) => {
     const vault = open.current;
@@ -304,9 +383,11 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       saveSettings: saveSettingsCb,
       runIntegrity,
       exportPdf,
+      exportRecord,
       exportBackup,
       restoreBackup,
       syncNow,
+      retryTimestamp,
     }),
     [
       status,
@@ -330,9 +411,11 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       saveSettingsCb,
       runIntegrity,
       exportPdf,
+      exportRecord,
       exportBackup,
       restoreBackup,
       syncNow,
+      retryTimestamp,
     ],
   );
 

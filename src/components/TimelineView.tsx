@@ -1,48 +1,38 @@
 "use client";
 
-import Link from "next/link";
 import { useMemo, useState } from "react";
-import { CATEGORIES, type Category, type SealedEntry } from "@/lib/types";
-import { categoryLabel, dayKey, formatDay, formatLocal, timestampLabel } from "@/lib/format";
+import { useRouter } from "next/navigation";
+import type { Category, SealedEntry } from "@/lib/types";
+import { dayKey } from "@/lib/format";
+import { correctionsOf, originalsFirst, toUiEntry } from "@/lib/ui-entry";
 import { useVault } from "./VaultContext";
-import { Badge, Card, Input, Select } from "./ui";
+import { DayGroupHeader } from "./ts/DayGroupHeader";
+import { EntryCard } from "./ts/EntryCard";
+import { FilterBar, SearchField, type FilterChip } from "./ts/FilterBar";
+import { FilterSheet } from "./ts/FilterSheet";
+import { CATEGORIES } from "./ts/types";
+import { Button } from "./ts/Button";
+import { cn } from "./ts/cn";
 
-function EntryRow({ entry }: { entry: SealedEntry }) {
-  const recordedLater = Boolean(entry.payload.attestation);
-  return (
-    <Link href={`/log/${entry.payload.id}`} className="block">
-      <Card>
-        <div className="flex items-start justify-between gap-2">
-          <p className="text-sm text-muted">{formatLocal(entry.payload.occurredAt)}</p>
-          <span aria-label="Sealed" className="text-xs text-muted">
-            sealed
-          </span>
-        </div>
-        <p className="mt-1 line-clamp-3">{entry.payload.body}</p>
-        <div className="mt-2 flex flex-wrap gap-1">
-          <Badge>{categoryLabel(entry.payload.category)}</Badge>
-          {recordedLater && <Badge tone="warn">Recorded later</Badge>}
-          {entry.payload.incident && <Badge tone="danger">Incident</Badge>}
-          {entry.payload.isImport && <Badge>Import</Badge>}
-          {entry.payload.correctsId && <Badge>Correction</Badge>}
-          <Badge tone="accent">{timestampLabel(entry.timestamp.status)}</Badge>
-        </div>
-      </Card>
-    </Link>
-  );
-}
-
-export function TimelineView() {
+export function TimelineView({
+  selectedId,
+  className,
+}: {
+  selectedId?: string;
+  className?: string;
+}) {
+  const router = useRouter();
   const { entries, children } = useVault();
   const [query, setQuery] = useState("");
   const [childId, setChildId] = useState("");
   const [category, setCategory] = useState<Category | "">("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [sheet, setSheet] = useState<"child" | "category" | "date" | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return entries
+    return originalsFirst(entries)
       .filter((entry) => {
         if (q && !entry.payload.body.toLowerCase().includes(q)) return false;
         if (childId && !entry.payload.childIds.includes(childId)) return false;
@@ -65,45 +55,137 @@ export function TimelineView() {
     return [...map.entries()];
   }, [filtered]);
 
+  const filters: FilterChip[] = [
+    { id: "child", label: "Child", value: childId ? children.find((c) => c.id === childId)?.name : undefined },
+    {
+      id: "category",
+      label: "Category",
+      value: category ? CATEGORIES.find((c) => c.id === category)?.label : undefined,
+    },
+    { id: "date", label: "Date", value: from || to ? [from, to].filter(Boolean).join(" – ") : undefined },
+  ];
+
   return (
-    <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 gap-2">
-        <Input
-          placeholder="Search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          data-testid="search"
-        />
-        <Select value={category} onChange={(e) => setCategory(e.target.value as Category | "")}>
-          <option value="">All categories</option>
-          {CATEGORIES.map((item) => (
-            <option key={item} value={item}>
-              {categoryLabel(item)}
-            </option>
-          ))}
-        </Select>
-        <Select value={childId} onChange={(e) => setChildId(e.target.value)}>
-          <option value="">All children</option>
-          {children.map((child) => (
-            <option key={child.id} value={child.id}>
-              {child.name}
-            </option>
-          ))}
-        </Select>
-        <div className="flex gap-2">
-          <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
-          <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
-        </div>
+    <div className={cn("flex flex-col gap-3", className)}>
+      <div className="px-gutter">
+        <SearchField value={query} onChange={setQuery} />
       </div>
-      {groups.length === 0 && <p className="text-sm text-muted">No entries yet.</p>}
+      <FilterBar
+        filters={filters}
+        onOpen={(id) => setSheet(id as "child" | "category" | "date")}
+        onClear={() => {
+          setChildId("");
+          setCategory("");
+          setFrom("");
+          setTo("");
+        }}
+      />
+      {groups.length === 0 && (
+        <p className="px-gutter py-8 text-base text-ink-2">No entries yet. Seal your first note to start the record.</p>
+      )}
       {groups.map(([day, dayEntries]) => (
-        <section key={day} className="flex flex-col gap-2">
-          <h2 className="text-sm font-medium text-muted">{formatDay(dayEntries[0].payload.occurredAt)}</h2>
-          {dayEntries.map((entry) => (
-            <EntryRow key={entry.payload.id} entry={entry} />
-          ))}
+        <section key={day}>
+          <DayGroupHeader date={dayEntries[0].payload.occurredAt} count={dayEntries.length} />
+          <div className="flex flex-col gap-3 px-gutter">
+            {dayEntries.map((entry) => {
+              const ui = toUiEntry(entry, correctionsOf(entries, entry.payload.id));
+              return (
+                <EntryCard
+                  key={entry.payload.id}
+                  entry={ui}
+                  kids={children}
+                  selected={selectedId === entry.payload.id}
+                  onOpen={(id) => router.push(`/log/${id}`)}
+                />
+              );
+            })}
+          </div>
         </section>
       ))}
+
+      <FilterSheet
+        open={sheet === "child"}
+        title="Child"
+        applyLabel="Show entries"
+        onClose={() => setSheet(null)}
+        onApply={() => setSheet(null)}
+        onReset={() => setChildId("")}
+      >
+        <div className="flex flex-col gap-1">
+          <button type="button" className="min-h-touch text-left" onClick={() => setChildId("")}>
+            All children
+          </button>
+          {children.map((child) => (
+            <button
+              key={child.id}
+              type="button"
+              className={cn("min-h-touch text-left", childId === child.id && "font-semibold")}
+              onClick={() => setChildId(child.id)}
+            >
+              {child.name}
+            </button>
+          ))}
+        </div>
+      </FilterSheet>
+      <FilterSheet
+        open={sheet === "category"}
+        title="Category"
+        applyLabel="Show entries"
+        onClose={() => setSheet(null)}
+        onApply={() => setSheet(null)}
+        onReset={() => setCategory("")}
+      >
+        <div className="flex flex-col gap-1">
+          <button type="button" className="min-h-touch text-left" onClick={() => setCategory("")}>
+            All categories
+          </button>
+          {CATEGORIES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={cn("min-h-touch text-left", category === item.id && "font-semibold")}
+              onClick={() => setCategory(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </FilterSheet>
+      <FilterSheet
+        open={sheet === "date"}
+        title="Date"
+        applyLabel="Show entries"
+        onClose={() => setSheet(null)}
+        onApply={() => setSheet(null)}
+        onReset={() => {
+          setFrom("");
+          setTo("");
+        }}
+      >
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-sm font-semibold text-ink">
+            From
+            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="mt-1 block w-full" />
+          </label>
+          <label className="text-sm font-semibold text-ink">
+            To
+            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 block w-full" />
+          </label>
+        </div>
+      </FilterSheet>
     </div>
+  );
+}
+
+export function NewEntryButton() {
+  const router = useRouter();
+  return (
+    <Button
+      data-testid="new-entry"
+      onClick={() => router.push("/log")}
+      className="fixed right-5 z-10 min-h-[52px] rounded-pill px-5 shadow-raised bottom-[calc(5.5rem+env(safe-area-inset-bottom))]"
+    >
+      New entry
+    </Button>
   );
 }

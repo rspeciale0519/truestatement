@@ -28,9 +28,11 @@ export interface VaultContextValue {
   saveSettings: (settings: Settings) => Promise<void>;
   runIntegrity: () => Promise<IntegrityReport>;
   exportPdf: (entries: SealedEntry[]) => Promise<Uint8Array>;
+  exportRecord: (entries: SealedEntry[]) => Promise<{ pdf: Uint8Array; json: Blob; jsonHash: string }>;
   exportBackup: (passphrase: string) => Promise<Blob>;
   restoreBackup: (passphrase: string, file: File) => Promise<void>;
   syncNow: (passphrase: string) => Promise<string>;
+  retryTimestamp: (entryHash: string) => Promise<void>;
 }
 
 export const VaultContext = createContext<VaultContextValue | null>(null);

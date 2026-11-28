@@ -1,28 +1,66 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { buildAttestation, buildAttestationStatement, requiresAttestation } from "@/lib/attestation";
-import { CATEGORIES, PERSON_ROLES, type Person } from "@/lib/types";
-import { categoryLabel, toDatetimeLocalValue, fromDatetimeLocalValue } from "@/lib/format";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { buildAttestation, requiresAttestation } from "@/lib/attestation";
 import { FILE_ACCEPT } from "@/lib/files";
+import type { Person } from "@/lib/types";
+import { toUiAttachment } from "@/lib/ui-entry";
 import { useVault } from "./VaultContext";
-import { AttachmentMetaNote, AttachmentPreview } from "./AttachmentList";
-import { Button, Card, Hint, Input, Label, Select, Textarea } from "./ui";
+import { AttachmentPreview } from "./AttachmentList";
+import { AttestationBlock, attestationValid } from "./ts/AttestationBlock";
+import { AttachmentPicker } from "./ts/Attachments";
+import { Button } from "./ts/Button";
+import { CategoryPicker } from "./ts/CategoryPicker";
+import { ChildPicker } from "./ts/ChildPicker";
+import { DateTimeField } from "./ts/DateTimeField";
+import { StatementInput, Switch, TextInput } from "./ts/Field";
+import { PeopleWithRoles } from "./ts/PeopleWithRoles";
+import { SealAnimation } from "./ts/SealAnimation";
+import { TopBar } from "./ts/TopBar";
+import { PERSON_ROLES, type CategoryId, type PersonRole } from "./ts/types";
 
 export function EntryForm({ onSealed }: { onSealed?: () => void }) {
+  const router = useRouter();
   const { draft, persistDraft, addFiles, removeFile, children, seal } = useVault();
+  const [step, setStep] = useState<"compose" | "review" | "sealed">("compose");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [attested, setAttested] = useState(false);
-  const [signer, setSigner] = useState("");
+  const [attested, setAttested] = useState({ confirmed: false, name: "" });
+  const [sealedMeta, setSealedMeta] = useState<{ hash: string; sealedAt: Date; body: string } | null>(null);
+  const audioRef = useRef<HTMLInputElement>(null);
+  const photoRef = useRef<HTMLInputElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const sealedAt = useMemo(() => {
     void draft?.occurredAt;
     void draft?.correctsId;
     return new Date();
   }, [draft?.occurredAt, draft?.correctsId]);
 
+  useEffect(() => {
+    if (step !== "sealed") return;
+    const timer = window.setTimeout(() => onSealed?.(), 1800);
+    return () => window.clearTimeout(timer);
+  }, [step, onSealed]);
+
+  if (step === "sealed" && sealedMeta) {
+    return (
+      <div className="px-gutter py-6">
+        <SealAnimation
+          hash={sealedMeta.hash}
+          sealedAt={sealedMeta.sealedAt}
+          onDone={() => (onSealed ? onSealed() : router.push("/"))}
+        >
+          <div className="rounded-sheet bg-sheet p-4 shadow-sheet">
+            <p className="record-text text-base text-ink">{sealedMeta.body}</p>
+          </div>
+        </SealAnimation>
+      </div>
+    );
+  }
+
   if (!draft) {
-    return <p className="text-sm text-muted">Loading draft…</p>;
+    return <p className="px-gutter text-sm text-ink-2">Loading draft…</p>;
   }
   const form = draft;
   const occurredAt = new Date(form.occurredAt);
@@ -31,7 +69,6 @@ export function EntryForm({ onSealed }: { onSealed?: () => void }) {
     sealedAt,
     correctsId: form.correctsId,
   });
-  const statement = needsAttestation ? buildAttestationStatement(occurredAt, sealedAt) : "";
 
   async function update<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
     setError(null);
@@ -47,23 +84,20 @@ export function EntryForm({ onSealed }: { onSealed?: () => void }) {
     }
   }
 
-  function setPerson(index: number, patch: Partial<Person>) {
-    const people = form.people.map((person, i) => (i === index ? { ...person, ...patch } : person));
-    void update("people", people);
-  }
-
   async function onSeal() {
     setError(null);
+    if (needsAttestation && !attestationValid(attested)) {
+      setError("Confirm the attestation before sealing.");
+      return;
+    }
     setBusy(true);
     try {
-      if (needsAttestation && !attested) {
-        throw new Error("Confirm the attestation before sealing.");
-      }
       const attestation = needsAttestation
-        ? buildAttestation({ signerName: signer, occurredAt, sealedAt })
+        ? buildAttestation({ signerName: attested.name, occurredAt, sealedAt })
         : undefined;
-      await seal(attestation);
-      onSealed?.();
+      const sealed = await seal(attestation);
+      setSealedMeta({ hash: sealed.hash, sealedAt: new Date(sealed.sealedAt), body: sealed.payload.body });
+      setStep("sealed");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not seal");
     } finally {
@@ -71,166 +105,123 @@ export function EntryForm({ onSealed }: { onSealed?: () => void }) {
     }
   }
 
+  if (step === "review") {
+    return (
+      <>
+        <TopBar title="Review" backLabel="Edit" onBack={() => setStep("compose")} />
+        <div className="flex flex-col gap-5 px-gutter pb-10">
+          <p className="record-text text-lg text-ink">{form.body}</p>
+          {needsAttestation && (
+            <AttestationBlock
+              occurredAt={occurredAt}
+              recordedAt={sealedAt}
+              value={attested}
+              onChange={setAttested}
+            />
+          )}
+          {error && <p className="text-sm text-alert">{error}</p>}
+          <Button
+            variant="seal"
+            block
+            disabled={busy}
+            data-testid="seal-entry"
+            className="min-h-[52px]"
+            onClick={() => void onSeal()}
+          >
+            {busy ? "Sealing" : "Seal entry"}
+          </Button>
+        </div>
+      </>
+    );
+  }
+
   return (
-    <form
-      className="flex flex-col gap-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void onSeal();
-      }}
-    >
-      <div>
-        <Label>What happened</Label>
-        <Textarea
+    <>
+      <TopBar title={form.correctsId ? "Correction" : "New entry"} backLabel="Log" onBack={() => router.push("/")} />
+      <form
+        className="flex flex-col gap-6 px-gutter pb-10"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setStep("review");
+        }}
+      >
+        <StatementInput
+          label="What happened"
           required
-          rows={5}
           value={form.body}
           onChange={(e) => void update("body", e.target.value)}
           data-testid="entry-body"
         />
-      </div>
-      <div>
-        <Label>Category</Label>
-        <Select
-          value={form.category}
-          onChange={(e) => void update("category", e.target.value as typeof form.category)}
-          data-testid="entry-category"
-        >
-          {CATEGORIES.map((category) => (
-            <option key={category} value={category}>
-              {categoryLabel(category)}
-            </option>
-          ))}
-        </Select>
-      </div>
-      {children.length > 0 && (
-        <fieldset className="flex flex-col gap-1">
-          <Label>Child</Label>
-          {children.map((child) => (
-            <label key={child.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={form.childIds.includes(child.id)}
-                onChange={(e) => {
-                  const childIds = e.target.checked
-                    ? [...form.childIds, child.id]
-                    : form.childIds.filter((id) => id !== child.id);
-                  void update("childIds", childIds);
-                }}
-              />
-              {child.name}
-            </label>
-          ))}
-        </fieldset>
-      )}
-      <div>
-        <Label>When</Label>
-        <Input
-          type="datetime-local"
-          value={toDatetimeLocalValue(form.occurredAt)}
-          onChange={(e) => void update("occurredAt", fromDatetimeLocalValue(e.target.value))}
-          data-testid="entry-when"
+        <CategoryPicker value={form.category as CategoryId} onChange={(id) => void update("category", id)} />
+        {children.length > 0 && (
+          <ChildPicker kids={children} value={form.childIds} onChange={(ids) => void update("childIds", ids)} />
+        )}
+        <DateTimeField
+          value={occurredAt}
+          onChange={(date) => void update("occurredAt", date.toISOString())}
         />
-      </div>
-      <div>
-        <Label>Place (optional)</Label>
-        <Input value={form.place} onChange={(e) => void update("place", e.target.value)} />
-      </div>
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
+        <span data-testid="entry-when" className="sr-only">
+          {form.occurredAt}
+        </span>
+        <TextInput label="Place (optional)" value={form.place} onChange={(e) => void update("place", e.target.value)} />
+        <Switch
           checked={form.incident}
-          onChange={(e) => void update("incident", e.target.checked)}
+          onChange={(v) => void update("incident", v)}
+          label="Incident"
+          description="Mark this if someone was hurt, threatened, or a boundary was crossed."
         />
-        Incident
-      </label>
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
+        <Switch
           checked={form.isImport}
-          onChange={(e) => void update("isImport", e.target.checked)}
-          data-testid="entry-import"
+          onChange={(v) => void update("isImport", v)}
+          label="Imported"
+          description="Pasted thread, screenshot, or a note written elsewhere."
         />
-        This is an import (pasted thread, screenshot, or similar)
-      </label>
-      {form.isImport && (
-        <div>
-          <Label>Import source</Label>
-          <Input
+        {form.isImport && (
+          <TextInput
+            label="Import source"
             value={form.importSource}
             onChange={(e) => void update("importSource", e.target.value)}
           />
-        </div>
-      )}
-      <div className="flex flex-col gap-2">
-        <Label>People</Label>
-        {form.people.map((person, index) => (
-          <div key={index} className="flex gap-2">
-            <Input
-              placeholder="Name"
-              value={person.name}
-              onChange={(e) => setPerson(index, { name: e.target.value })}
-            />
-            <Select value={person.role} onChange={(e) => setPerson(index, { role: e.target.value })}>
-              {PERSON_ROLES.map((role) => (
-                <option key={role} value={role}>
-                  {role}
-                </option>
-              ))}
-            </Select>
-          </div>
-        ))}
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={() => void update("people", [...form.people, { name: "", role: "parent" }])}
-        >
-          Add person
-        </Button>
-      </div>
-      <div className="flex flex-col gap-2">
-        <Label>Files (optional)</Label>
-        <Input
+        )}
+        <PeopleWithRoles
+          people={form.people.map((person, index) => ({
+            id: String(index),
+            name: person.name,
+            role: (PERSON_ROLES.includes(person.role as PersonRole) ? person.role : "Other") as PersonRole,
+          }))}
+          onChange={(next) =>
+            void update(
+              "people",
+              next.map((person): Person => ({ name: person.name, role: person.role })),
+            )
+          }
+        />
+        <input ref={audioRef} type="file" accept="audio/*" capture="user" className="hidden" onChange={(e) => void onFiles(e.target.files)} />
+        <input ref={photoRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => void onFiles(e.target.files)} />
+        <input
+          ref={fileRef}
           type="file"
           multiple
           accept={FILE_ACCEPT}
-          onChange={(e) => void onFiles(e.target.files)}
+          className="hidden"
           data-testid="entry-files"
+          onChange={(e) => void onFiles(e.target.files)}
         />
-        <AttachmentMetaNote />
+        <AttachmentPicker
+          files={form.attachments.map((file) => toUiAttachment(file))}
+          onRecord={() => audioRef.current?.click()}
+          onPhoto={() => photoRef.current?.click()}
+          onFile={() => fileRef.current?.click()}
+          onRemove={(id) => void removeFile(id)}
+        />
         {form.attachments.map((attachment) => (
-          <AttachmentPreview
-            key={attachment.id}
-            attachment={attachment}
-            onRemove={() => void removeFile(attachment.id)}
-          />
+          <AttachmentPreview key={attachment.id} attachment={attachment} onRemove={() => void removeFile(attachment.id)} />
         ))}
-      </div>
-      {needsAttestation && (
-        <Card data-testid="attestation">
-          <p className="mb-3 text-sm">{statement}</p>
-          <label className="mb-3 flex items-start gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={attested}
-              onChange={(e) => setAttested(e.target.checked)}
-              data-testid="attestation-check"
-            />
-            I have read this statement and attest that it is true.
-          </label>
-          <Label>Full name or initials</Label>
-          <Input
-            value={signer}
-            onChange={(e) => setSigner(e.target.value)}
-            data-testid="attestation-name"
-          />
-        </Card>
-      )}
-      {error && <p className="text-sm text-danger">{error}</p>}
-      <Button type="submit" disabled={busy} data-testid="seal-entry">
-        Seal entry
-      </Button>
-      <Hint>Sealing writes an append-only hash. Corrections are new entries beside the original.</Hint>
-    </form>
+        {error && <p className="text-sm text-alert">{error}</p>}
+        <Button type="submit" variant="seal" block data-testid="review-and-seal" className="min-h-[52px]">
+          Review and seal
+        </Button>
+      </form>
+    </>
   );
 }

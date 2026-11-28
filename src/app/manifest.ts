@@ -10,8 +10,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "Private parenting record. Record-keeping only. Not legal advice.",
     start_url: "/",
     display: "standalone",
-    background_color: "#f3eee4",
-    theme_color: "#2c4a3e",
+    background_color: "#ECEFF3",
+    theme_color: "#17212D",
     lang: "en",
     icons: [
       { src: "/icon-192.png", sizes: "192x192", type: "image/png" },

@@ -13,7 +13,7 @@ export const CATEGORIES = [
 export type Category = (typeof CATEGORIES)[number];
 
 export const CATEGORY_LABELS: Record<Category, string> = {
-  pickup_dropoff: "Pickup / dropoff",
+  pickup_dropoff: "Pickup and dropoff",
   school: "School",
   activities: "Activities",
   communication: "Communication",
@@ -25,12 +25,13 @@ export const CATEGORY_LABELS: Record<Category, string> = {
 };
 
 export const PERSON_ROLES = [
-  "parent",
-  "other parent",
-  "caregiver",
-  "teacher",
-  "relative",
-  "other",
+  "Co-parent",
+  "Teacher",
+  "Coach",
+  "Doctor",
+  "Relative",
+  "Witness",
+  "Other",
 ] as const;
 
 export type PersonRole = (typeof PERSON_ROLES)[number];
@@ -128,11 +129,14 @@ export interface Draft {
   updatedAt: string;
 }
 
+export type Appearance = "system" | "light" | "dark";
+
 export interface Settings {
   displayName: string;
   syncEnabled: boolean;
   lastSyncAt?: string;
   timestampPref: TimestampMethod;
+  appearance?: Appearance;
 }
 
 export interface VaultMeta {

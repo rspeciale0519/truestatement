@@ -11,7 +11,7 @@ TrueStatement is a private, single-user parenting record app (a phone-friendly P
 
 ## Code style
 - TypeScript strict. Formatter and linter: ESLint (`eslint-config-next`). Run `pnpm lint`.
-- UI: Tailwind v4 with design tokens in `src/app/globals.css` (`@theme inline`). Keep components in `src/components` and logic in `src/lib`. Do not polish visuals; a separate design pass will reskin tokens and components.
+- UI: Tailwind v4. Tokens in `src/app/tokens.css` + `src/app/tailwind-theme.css`. Presentational pieces in `src/components/ts`; screens compose them; logic stays in `src/lib`. Dark mode: `data-theme="dark"` from Appearance (system/light/dark).
 
 ## Testing
 - Lint/typecheck: `pnpm lint` and `pnpm typecheck`

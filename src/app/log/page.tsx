@@ -1,9 +1,8 @@
 "use client";
 
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { EntryForm } from "@/components/EntryForm";
-import { Page } from "@/components/ui";
 import { emptyDraft } from "@/lib/draft";
 import { consumeShareInbox } from "@/lib/share-inbox";
 import { useVault } from "@/components/VaultContext";
@@ -12,9 +11,15 @@ function LogForm() {
   const router = useRouter();
   const params = useSearchParams();
   const { draft, persistDraft, addFiles } = useVault();
+  const started = useRef(false);
 
   useEffect(() => {
-    if (!draft) {
+    if (draft) {
+      started.current = true;
+      return;
+    }
+    if (!started.current) {
+      started.current = true;
       void persistDraft(emptyDraft());
     }
   }, [draft, persistDraft]);
@@ -38,19 +43,13 @@ function LogForm() {
     });
   }, [addFiles, draft, params, persistDraft, router]);
 
-  if (!draft) {
-    return <p className="text-sm text-muted">Loading draft…</p>;
-  }
-
   return <EntryForm onSealed={() => router.push("/")} />;
 }
 
 export default function LogPage() {
   return (
-    <Page title="New entry">
-      <Suspense fallback={<p className="text-sm text-muted">Loading…</p>}>
-        <LogForm />
-      </Suspense>
-    </Page>
+    <Suspense fallback={<p className="px-gutter text-sm text-ink-2">Loading…</p>}>
+      <LogForm />
+    </Suspense>
   );
 }

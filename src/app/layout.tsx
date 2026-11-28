@@ -1,16 +1,24 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import { Providers } from "@/components/Providers";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
+const publicSans = localFont({
+  src: [
+    { path: "./fonts/public-sans-latin-wght-normal.woff2", weight: "100 900", style: "normal" },
+    { path: "./fonts/public-sans-latin-wght-italic.woff2", weight: "100 900", style: "italic" },
+  ],
+  variable: "--font-public-sans",
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+const sourceSerif = localFont({
+  src: [
+    { path: "./fonts/source-serif-4-latin-opsz-normal.woff2", weight: "200 900", style: "normal" },
+    { path: "./fonts/source-serif-4-latin-opsz-italic.woff2", weight: "200 900", style: "italic" },
+  ],
+  variable: "--font-source-serif",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
@@ -30,15 +38,18 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#2c4a3e",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ECEFF3" },
+    { media: "(prefers-color-scheme: dark)", color: "#0D131A" },
+  ],
   width: "device-width",
   initialScale: 1,
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
-      <body className="min-h-full bg-background text-foreground">
+    <html lang="en" className={`${publicSans.variable} ${sourceSerif.variable} h-full antialiased`}>
+      <body className="min-h-full bg-paper font-ui text-ink">
         <Providers>{children}</Providers>
       </body>
     </html>

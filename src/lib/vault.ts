@@ -50,6 +50,7 @@ export async function createVault(passphrase: string, displayName: string): Prom
     displayName: displayName.trim(),
     syncEnabled: false,
     timestampPref: "opentimestamps",
+    appearance: "system",
   };
   await saveMeta(meta);
   await saveEntries(key, []);

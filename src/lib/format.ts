@@ -69,6 +69,11 @@ export function shortHash(hash: string, size = 10): string {
   return hash.slice(0, size);
 }
 
+/** Hashes read in groups of four, never as one unbroken string. */
+export function groupHash(hash: string, groups = 4): string {
+  return (hash.toUpperCase().match(/.{1,4}/g) ?? []).slice(0, groups).join(" ");
+}
+
 export function formatGap(gapMs: number): string {
   const abs = Math.abs(gapMs);
   const minutes = Math.round(abs / 60000);

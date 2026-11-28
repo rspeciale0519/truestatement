@@ -3,36 +3,43 @@
 import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AttachmentPreview } from "@/components/AttachmentList";
+import { TimelineView } from "@/components/TimelineView";
 import { useVault } from "@/components/VaultContext";
-import { Badge, Button, Card, Hint, Page } from "@/components/ui";
 import { emptyDraft } from "@/lib/draft";
-import { categoryLabel, formatLocal, timestampLabel } from "@/lib/format";
+import { correctionsOf, toUiEntry } from "@/lib/ui-entry";
+import { AmendmentView } from "@/components/ts/AmendmentView";
+import { Badge } from "@/components/ts/Badge";
+import { Button } from "@/components/ts/Button";
+import { TimestampLine } from "@/components/ts/EntryCard";
+import { ScreenTitle, TopBar } from "@/components/ts/TopBar";
+import { categoryById } from "@/components/ts/types";
+import { fmtStamp, groupHash } from "@/components/ts/format";
+import { SealMark } from "@/components/ts/SealMark";
 
 export default function EntryPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
-  const { entries, children, persistDraft, exportPdf } = useVault();
+  const { entries, children, persistDraft, exportRecord, retryTimestamp } = useVault();
   const entry = entries.find((item) => item.payload.id === id);
   const [message, setMessage] = useState<string | null>(null);
 
   if (!entry) {
     return (
-      <Page title="Entry">
-        <p className="text-sm text-muted">This entry is not on this device.</p>
-      </Page>
+      <div className="px-gutter py-6">
+        <TopBar title="Entry" onBack={() => router.push("/")} />
+        <p className="text-sm text-ink-2">This entry is not on this device.</p>
+      </div>
     );
   }
   const sealed = entry;
+  const corrections = correctionsOf(entries, sealed.payload.id);
+  const ui = toUiEntry(sealed, corrections);
+  const cat = categoryById(ui.category);
 
   async function onExport() {
-    const bytes = await exportPdf([sealed]);
-    const blob = new Blob([bytes as BlobPart], { type: "application/pdf" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `truestatement-${sealed.payload.id.slice(0, 8)}.pdf`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const { pdf, json } = await exportRecord([sealed, ...corrections]);
+    download(pdf, `truestatement-${sealed.payload.id.slice(0, 8)}.pdf`, "application/pdf");
+    download(json, `truestatement-${sealed.payload.id.slice(0, 8)}.json`, "application/json");
   }
 
   async function onCorrect() {
@@ -51,42 +58,71 @@ export default function EntryPage({ params }: { params: Promise<{ id: string }> 
     router.push("/log");
   }
 
-  const childNames = entry.payload.childIds
+  const childNames = sealed.payload.childIds
     .map((childId) => children.find((c) => c.id === childId)?.name)
     .filter(Boolean)
-    .join(", ");
+    .join(" and ");
 
-  return (
-    <Page title="Sealed entry">
-      <Card>
-        <p className="text-sm text-muted">{formatLocal(entry.payload.occurredAt)}</p>
-        <p className="mt-2 whitespace-pre-wrap">{entry.payload.body}</p>
-        <div className="mt-3 flex flex-wrap gap-1">
-          <Badge>{categoryLabel(entry.payload.category)}</Badge>
-          {entry.payload.attestation && <Badge tone="warn">Recorded later</Badge>}
-          {entry.payload.incident && <Badge tone="danger">Incident</Badge>}
-          {entry.payload.isImport && <Badge>Import</Badge>}
-          <Badge tone="accent">{timestampLabel(entry.timestamp.status)}</Badge>
-        </div>
-        {childNames && <p className="mt-2 text-sm">Child: {childNames}</p>}
-        {entry.payload.place && <p className="text-sm">Place: {entry.payload.place}</p>}
-        {entry.payload.people.map((person) => (
-          <p key={person.name} className="text-sm">
-            {person.name} · {person.role}
+  const detail = (
+    <article className="flex flex-col gap-5 px-gutter pb-10">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-sm text-ink-2 tnum">{fmtStamp(sealed.payload.occurredAt)}</p>
+          <p className="mt-1 flex items-center gap-1.5 text-base font-semibold text-ink">
+            <cat.icon size={16} aria-hidden />
+            {cat.label}
           </p>
+        </div>
+        <SealMark size={36} />
+      </div>
+      <p className="record-text text-lg text-ink">{sealed.payload.body}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {sealed.payload.incident && <Badge kind="incident" />}
+        {sealed.payload.attestation && <Badge kind="later" />}
+        {sealed.payload.isImport && <Badge kind="import" />}
+        {corrections.length > 0 && <Badge kind="amended" />}
+      </div>
+      <dl className="grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
+        {childNames && (
+          <>
+            <dt className="text-ink-2">Child</dt>
+            <dd>{childNames}</dd>
+          </>
+        )}
+        {sealed.payload.place && (
+          <>
+            <dt className="text-ink-2">Place</dt>
+            <dd>{sealed.payload.place}</dd>
+          </>
+        )}
+        {sealed.payload.people.map((person) => (
+          <span key={person.name} className="contents">
+            <dt className="text-ink-2">{person.role}</dt>
+            <dd>{person.name}</dd>
+          </span>
         ))}
-      </Card>
-      {entry.payload.attestation && (
-        <Card>
-          <h2 className="mb-2 font-medium">Recorded later</h2>
-          <p className="text-sm">{entry.payload.attestation.statement}</p>
-          <p className="mt-2 text-sm text-muted">Signed {entry.payload.attestation.signerName}</p>
-        </Card>
+      </dl>
+      {corrections.length > 0 && (
+        <AmendmentView
+          original={{ text: sealed.payload.body, sealedAt: sealed.sealedAt, hash: sealed.hash }}
+          amendments={ui.amendments ?? []}
+        />
       )}
-      {entry.attachments.map((attachment) => (
+      {sealed.payload.attestation && (
+        <section className="rounded-sheet bg-sheet p-4 shadow-sheet">
+          <h2 className="text-base font-semibold text-ink">Recorded later</h2>
+          <p className="mt-2 text-sm text-ink-2">{sealed.payload.attestation.statement}</p>
+          <p className="record-text mt-2 text-base italic text-ink">{sealed.payload.attestation.signerName}</p>
+        </section>
+      )}
+      {sealed.attachments.map((attachment) => (
         <AttachmentPreview key={attachment.id} attachment={attachment} />
       ))}
-      <Hint>Hash {entry.hash}</Hint>
+      <TimestampLine
+        status={ui.timestamp}
+        onRetry={ui.timestamp === "failed" ? () => void retryTimestamp(sealed.hash) : undefined}
+      />
+      <p className="text-sm text-ink-2 tnum">SHA-256 {groupHash(sealed.hash, 8)}</p>
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="secondary" onClick={() => void onCorrect()}>
           Add correction
@@ -101,7 +137,30 @@ export default function EntryPage({ params }: { params: Promise<{ id: string }> 
           Export PDF
         </Button>
       </div>
-      {message && <p className="text-sm text-danger">{message}</p>}
-    </Page>
+      {message && <p className="text-sm text-alert">{message}</p>}
+    </article>
   );
+
+  return (
+    <div className="lg:grid lg:grid-cols-[minmax(320px,26rem)_1fr] lg:min-h-dvh">
+      <div className="hidden lg:block lg:border-r lg:border-rule">
+        <ScreenTitle>Log</ScreenTitle>
+        <TimelineView selectedId={id} />
+      </div>
+      <div>
+        <TopBar title="Entry" backLabel="Log" onBack={() => router.push("/")} />
+        {detail}
+      </div>
+    </div>
+  );
+}
+
+function download(data: Blob | Uint8Array, name: string, type: string) {
+  const blob = data instanceof Blob ? data : new Blob([data as BlobPart], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
 }
