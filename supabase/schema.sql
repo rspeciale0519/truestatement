@@ -7,7 +7,14 @@ create table if not exists public.vault_snapshots (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.vault_auth (
+  vault_id uuid primary key,
+  token_hash text not null,
+  created_at timestamptz not null default now()
+);
+
 alter table public.vault_snapshots enable row level security;
+alter table public.vault_auth enable row level security;
 
 insert into storage.buckets (id, name, public)
 values ('vault-backups', 'vault-backups', false)

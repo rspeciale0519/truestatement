@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { appendSealed, replaceEntry, sealEntry, verifyChain } from "./chain";
+import { computeEntryHash } from "./hash";
 import { sha256Hex } from "./hash";
 import type { AttachmentMeta, EntryPayload } from "./types";
 
@@ -72,6 +73,87 @@ describe("hash chain", () => {
 
   it("forbids in-place edits", () => {
     expect(() => replaceEntry()).toThrow(/correction/);
+  });
+
+  it("treats a pending timestamp as a warning, not a pass", async () => {
+    const sealed = await sealEntry({
+      payload: payload({ id: "pending-ts" }),
+      attachments: [],
+      prevHash: null,
+      sealedAt: new Date("2026-03-12T18:00:00.000Z"),
+    });
+    const report = await verifyChain([sealed]);
+    expect(report.ok).toBe(true);
+    expect(report.warnings.some((issue) => /pending/i.test(issue.message))).toBe(true);
+  });
+
+  it("requires an attestation when the seal is more than the grace after the event", async () => {
+    const sealedAt = "2026-03-12T18:00:00.000Z";
+    const occurredAt = "2026-03-12T12:00:00.000Z";
+    const body = payload({ id: "late", occurredAt, body: "Late note" });
+    const hash = await computeEntryHash({
+      payload: body,
+      attachments: [],
+      prevHash: null,
+      attestation: null,
+      sealedAt,
+    });
+    const report = await verifyChain([
+      {
+        payload: body,
+        attachments: [],
+        prevHash: null,
+        hash,
+        sealedAt,
+        timestamp: { status: "pending" },
+      },
+    ]);
+    expect(report.ok).toBe(false);
+    expect(report.breaks.some((issue) => /attestation/i.test(issue.message))).toBe(true);
+  });
+
+  it("flags a future event time and a mismatched attestation seal time", async () => {
+    const sealedAt = new Date("2026-03-12T18:00:00.000Z");
+    const future = await sealEntry({
+      payload: payload({
+        id: "future",
+        occurredAt: "2026-03-12T20:00:00.000Z",
+        body: "Tomorrow",
+      }),
+      attachments: [],
+      prevHash: null,
+      sealedAt,
+    });
+    const futureReport = await verifyChain([future]);
+    expect(futureReport.warnings.some((issue) => /after the seal time/i.test(issue.message))).toBe(true);
+
+    const occurredAt = new Date("2026-03-12T12:00:00.000Z");
+    const { buildAttestation } = await import("./attestation");
+    const attestation = buildAttestation({ signerName: "R.S.", occurredAt, sealedAt });
+    const sealed = await sealEntry({
+      payload: payload({ id: "att", occurredAt: occurredAt.toISOString(), body: "Backdated" }),
+      attachments: [],
+      prevHash: null,
+      sealedAt,
+      attestation,
+    });
+    const mismatch = {
+      ...sealed,
+      payload: {
+        ...sealed.payload,
+        attestation: { ...attestation, sealedAt: "2026-03-12T19:00:00.000Z" },
+      },
+    };
+    mismatch.hash = await computeEntryHash({
+      payload: mismatch.payload,
+      attachments: [],
+      prevHash: null,
+      attestation: mismatch.payload.attestation ?? null,
+      sealedAt: mismatch.sealedAt,
+    });
+    const mismatchReport = await verifyChain([mismatch]);
+    expect(mismatchReport.ok).toBe(false);
+    expect(mismatchReport.breaks.some((issue) => /seal time/i.test(issue.message))).toBe(true);
   });
 });
 

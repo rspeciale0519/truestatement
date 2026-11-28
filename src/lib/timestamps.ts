@@ -1,4 +1,5 @@
-import { base64ToBytes, hexToBytes } from "./bytes";
+import { base64ToBytes, bytesToBase64 } from "./bytes";
+import { wrapOtsProof } from "./ots";
 import { rfc3161StatusGranted } from "./rfc3161";
 import type { TimestampMethod, TimestampProof } from "./types";
 
@@ -16,41 +17,60 @@ export function calendarUrls(): string[] {
   return DEFAULT_OTS_CALENDARS;
 }
 
-export async function stampViaOpenTimestamps(hashHex: string): Promise<TimestampProof> {
+export async function stampViaOpenTimestamps(
+  hashHex: string,
+  auth?: { vaultId: string; syncToken: string },
+): Promise<TimestampProof> {
   const response = await fetch("/api/stamp", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ hash: hashHex, method: "opentimestamps" }),
+    headers: {
+      "Content-Type": "application/json",
+      ...(auth?.syncToken ? { Authorization: `Bearer ${auth.syncToken}` } : {}),
+    },
+    body: JSON.stringify({
+      hash: hashHex,
+      method: "opentimestamps",
+      vaultId: auth?.vaultId,
+    }),
   });
   if (!response.ok) {
-    const message = await response.text();
     return {
       status: "failed",
       method: "opentimestamps",
-      error: message.slice(0, 300) || `HTTP ${response.status}`,
+      error: "Independent timestamp failed",
     };
   }
   const data = (await response.json()) as { proofBase64: string };
+  const wrapped = wrapOtsProof(hashHex, base64ToBytes(data.proofBase64));
   return {
     status: "submitted",
     method: "opentimestamps",
-    proofBase64: data.proofBase64,
+    proofBase64: bytesToBase64(wrapped),
     submittedAt: new Date().toISOString(),
   };
 }
 
-export async function stampViaRfc3161(hashHex: string): Promise<TimestampProof> {
+export async function stampViaRfc3161(
+  hashHex: string,
+  auth?: { vaultId: string; syncToken: string },
+): Promise<TimestampProof> {
   const response = await fetch("/api/stamp", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ hash: hashHex, method: "rfc3161" }),
+    headers: {
+      "Content-Type": "application/json",
+      ...(auth?.syncToken ? { Authorization: `Bearer ${auth.syncToken}` } : {}),
+    },
+    body: JSON.stringify({
+      hash: hashHex,
+      method: "rfc3161",
+      vaultId: auth?.vaultId,
+    }),
   });
   if (!response.ok) {
-    const message = await response.text();
     return {
       status: "failed",
       method: "rfc3161",
-      error: message.slice(0, 300) || `HTTP ${response.status}`,
+      error: "Independent timestamp failed",
     };
   }
   const data = (await response.json()) as { proofBase64: string };
@@ -61,50 +81,32 @@ export async function stampViaRfc3161(hashHex: string): Promise<TimestampProof> 
     method: "rfc3161",
     proofBase64: data.proofBase64,
     submittedAt: new Date().toISOString(),
-    error: granted ? undefined : "TSA did not grant the timestamp",
+    error: granted ? undefined : "Independent timestamp failed",
   };
-}
-
-function digestContains(hashHex: string, proof: Uint8Array): boolean {
-  const needle = hexToBytes(hashHex);
-  for (let i = 0; i <= proof.length - needle.length; i += 1) {
-    let ok = true;
-    for (let j = 0; j < needle.length; j += 1) {
-      if (proof[i + j] !== needle[j]) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) {
-      return true;
-    }
-  }
-  return false;
 }
 
 export async function stampHash(
   hashHex: string,
   preferred: TimestampMethod = "opentimestamps",
+  auth?: { vaultId: string; syncToken: string },
 ): Promise<TimestampProof> {
   try {
     if (preferred === "rfc3161") {
-      const rfc = await stampViaRfc3161(hashHex);
+      const rfc = await stampViaRfc3161(hashHex, auth);
       if (rfc.status !== "failed") {
         return rfc;
       }
-      return stampViaOpenTimestamps(hashHex);
+      return stampViaOpenTimestamps(hashHex, auth);
     }
-    const ots = await stampViaOpenTimestamps(hashHex);
+    const ots = await stampViaOpenTimestamps(hashHex, auth);
     if (ots.status !== "failed") {
       return ots;
     }
-    return stampViaRfc3161(hashHex);
-  } catch (error) {
+    return stampViaRfc3161(hashHex, auth);
+  } catch {
     return {
       status: "pending",
-      error: error instanceof Error ? error.message : "Offline or stamp failed",
+      error: "Offline or stamp failed",
     };
   }
 }
-
-export { digestContains };

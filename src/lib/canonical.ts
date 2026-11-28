@@ -17,6 +17,9 @@ export function sortKeys(value: unknown): unknown {
   }
   const sorted: Record<string, unknown> = {};
   for (const key of Object.keys(value).sort()) {
+    if (key === "__proto__" || key === "prototype" || key === "constructor") {
+      throw new Error("Cannot canonicalize prototype keys");
+    }
     const next = value[key];
     if (next === undefined) {
       continue;

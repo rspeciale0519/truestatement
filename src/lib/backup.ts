@@ -1,9 +1,11 @@
+import { recordAad } from "./aad";
 import { base64ToBytes, bytesToBase64 } from "./bytes";
 import {
   decryptBytes,
   deriveKey,
   encryptBytes,
   KDF_ITERATIONS,
+  kdfIterationsInRange,
   randomBytes,
 } from "./crypto";
 import type { BackupFile, Child, SealedEntry, Settings } from "./types";
@@ -17,6 +19,10 @@ export interface VaultSnapshot {
   files: { id: string; bytesBase64: string }[];
 }
 
+function backupAad(vaultId: string): Uint8Array {
+  return recordAad(vaultId, "backup");
+}
+
 export async function encryptBackup(
   passphrase: string,
   snapshot: VaultSnapshot,
@@ -25,11 +31,15 @@ export async function encryptBackup(
   if (passphrase.length < 8) {
     throw new Error("A backup passphrase must be at least 8 characters.");
   }
+  if (!kdfIterationsInRange(iterations)) {
+    throw new Error("Backup key derivation is invalid.");
+  }
   const salt = randomBytes(16);
   const key = await deriveKey(passphrase, salt, iterations);
   const blob = await encryptBytes(
     key,
     new TextEncoder().encode(JSON.stringify(snapshot)),
+    backupAad(snapshot.vaultId),
   );
   return {
     version: 1,
@@ -49,11 +59,18 @@ export async function decryptBackup(
   passphrase: string,
   file: BackupFile,
 ): Promise<VaultSnapshot> {
+  if (!kdfIterationsInRange(file.kdf.iterations)) {
+    throw new Error("Backup key derivation is invalid.");
+  }
   const salt = base64ToBytes(file.kdf.saltBase64);
   const key = await deriveKey(passphrase, salt, file.kdf.iterations);
-  const bytes = await decryptBytes(key, {
-    ivBase64: file.ivBase64,
-    ciphertextBase64: file.ciphertextBase64,
-  });
+  const bytes = await decryptBytes(
+    key,
+    {
+      ivBase64: file.ivBase64,
+      ciphertextBase64: file.ciphertextBase64,
+    },
+    backupAad(file.vaultId),
+  );
   return JSON.parse(new TextDecoder().decode(bytes)) as VaultSnapshot;
 }

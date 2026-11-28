@@ -1,5 +1,7 @@
 const CACHE = "truestatement-shell-v1";
-const INBOX = "truestatement-share-inbox";
+const SHARE_TTL_MS = 5 * 60 * 1000;
+
+let pendingShare = null;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
@@ -7,6 +9,51 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
+});
+
+function isSharePostAllowed(headers, selfOrigin) {
+  const site = (headers.get("sec-fetch-site") || "").toLowerCase();
+  if (site === "cross-site" || site === "same-site") {
+    return false;
+  }
+  const origin = headers.get("origin");
+  if (origin && origin !== "null" && origin !== selfOrigin) {
+    return false;
+  }
+  return true;
+}
+
+function freshPending() {
+  if (!pendingShare) {
+    return null;
+  }
+  if (Date.now() - pendingShare.storedAt > SHARE_TTL_MS) {
+    pendingShare = null;
+    return null;
+  }
+  return pendingShare;
+}
+
+self.addEventListener("message", (event) => {
+  const type = event.data && event.data.type;
+  const port = event.ports && event.ports[0];
+  if (!port) {
+    return;
+  }
+  if (type === "peek-share") {
+    port.postMessage(freshPending());
+    return;
+  }
+  if (type === "take-share") {
+    const current = freshPending();
+    pendingShare = null;
+    port.postMessage(current);
+    return;
+  }
+  if (type === "discard-share") {
+    pendingShare = null;
+    port.postMessage(null);
+  }
 });
 
 self.addEventListener("fetch", (event) => {
@@ -38,17 +85,22 @@ self.addEventListener("fetch", (event) => {
 });
 
 async function handleShare(request) {
+  if (!isSharePostAllowed(request.headers, self.location.origin)) {
+    return new Response("Forbidden", { status: 403 });
+  }
   const form = await request.formData();
-  const cache = await caches.open(INBOX);
-  await cache.put(
-    "/share-payload",
-    new Response(form, { headers: { "Content-Type": "text/plain" } }),
-  );
-  const files = form.getAll("files").filter((f) => f instanceof File);
-  for (const [index, file] of files.entries()) {
-    await cache.put(`/share-file/${index}/${file.name}`, new Response(file));
+  const files = [];
+  for (const value of form.getAll("files")) {
+    if (!(value instanceof File)) {
+      continue;
+    }
+    files.push({
+      name: value.name,
+      type: "application/octet-stream",
+      bytes: await value.arrayBuffer(),
+    });
   }
   const text = [form.get("title"), form.get("text"), form.get("url")].filter(Boolean).join("\n");
-  await cache.put("/share-text", new Response(text || "", { headers: { "Content-Type": "text/plain" } }));
-  return Response.redirect(new URL("/log?shared=1", request.url), 303);
+  pendingShare = { text, files, storedAt: Date.now() };
+  return Response.redirect(new URL("/log?shared=1", self.location.origin), 303);
 }

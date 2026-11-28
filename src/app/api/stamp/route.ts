@@ -1,5 +1,8 @@
 import { bytesToBase64, hexToBytes } from "@/lib/bytes";
+import { wrapOtsProof } from "@/lib/ots";
+import { clientIp, rateLimitAllow } from "@/lib/rate-limit";
 import { buildTimeStampQuery } from "@/lib/rfc3161";
+import { fetchTimeout, genericErrorResponse, parseVaultIdParam, readVaultToken } from "@/lib/sync-auth";
 import { calendarUrls } from "@/lib/timestamps";
 
 export const runtime = "nodejs";
@@ -7,24 +10,56 @@ export const runtime = "nodejs";
 interface StampBody {
   hash?: string;
   method?: "opentimestamps" | "rfc3161";
+  vaultId?: string;
 }
 
 export async function POST(request: Request) {
-  const body = (await request.json()) as StampBody;
-  const hash = body.hash?.trim().toLowerCase();
-  if (!hash || !/^[0-9a-f]{64}$/.test(hash)) {
-    return new Response("hash must be a SHA-256 hex digest", { status: 400 });
+  const ip = clientIp(request);
+  if (!rateLimitAllow(`stamp:${ip}`)) {
+    return genericErrorResponse(429);
   }
 
-  if (body.method === "rfc3161") {
-    return stampRfc3161(hash);
+  let body: StampBody;
+  try {
+    body = (await request.json()) as StampBody;
+  } catch {
+    return genericErrorResponse(400);
   }
-  return stampOts(hash);
+
+  const hash = body.hash?.trim().toLowerCase();
+  if (!hash || !/^[0-9a-f]{64}$/.test(hash)) {
+    return genericErrorResponse(400);
+  }
+
+  const vaultId = parseVaultIdParam(body.vaultId ?? null);
+  const token = readVaultToken(request);
+  if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    if (!vaultId || !token) {
+      return genericErrorResponse(401);
+    }
+    const { authorizeVaultToken } = await import("@/lib/sync-auth");
+    const { supabaseConfig, supabaseTokenStore } = await import("@/app/api/sync/handler");
+    const cfg = supabaseConfig();
+    if (cfg) {
+      const auth = await authorizeVaultToken(vaultId, token, supabaseTokenStore(cfg));
+      if (auth !== "ok") {
+        return genericErrorResponse(401);
+      }
+    }
+  }
+
+  try {
+    if (body.method === "rfc3161") {
+      return await stampRfc3161(hash);
+    }
+    return await stampOts(hash);
+  } catch {
+    return genericErrorResponse(502);
+  }
 }
 
 async function stampOts(hash: string) {
   const digest = hexToBytes(hash);
-  let lastError = "No OpenTimestamps calendar responded";
   for (const base of calendarUrls()) {
     try {
       const url = `${base.replace(/\/$/, "")}/digest`;
@@ -32,27 +67,27 @@ async function stampOts(hash: string) {
         method: "POST",
         headers: { "Content-Type": "application/octet-stream" },
         body: Buffer.from(digest),
+        signal: fetchTimeout(),
       });
       if (!response.ok) {
-        lastError = `Calendar ${base} returned ${response.status}`;
         continue;
       }
-      const proof = new Uint8Array(await response.arrayBuffer());
+      const proof = wrapOtsProof(hash, new Uint8Array(await response.arrayBuffer()));
       return Response.json({
         method: "opentimestamps",
         proofBase64: bytesToBase64(proof),
       });
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : "Calendar failed";
+    } catch {
+      continue;
     }
   }
-  return new Response(lastError, { status: 502 });
+  return genericErrorResponse(502);
 }
 
 async function stampRfc3161(hash: string) {
   const tsa = process.env.RFC3161_TSA_URL?.trim();
   if (!tsa) {
-    return new Response("RFC3161_TSA_URL is not set", { status: 501 });
+    return genericErrorResponse(501);
   }
   const nonce = crypto.getRandomValues(new Uint8Array(8));
   const query = buildTimeStampQuery(hash, nonce);
@@ -60,9 +95,10 @@ async function stampRfc3161(hash: string) {
     method: "POST",
     headers: { "Content-Type": "application/timestamp-query" },
     body: Buffer.from(query),
+    signal: fetchTimeout(),
   });
   if (!response.ok) {
-    return new Response(`TSA returned ${response.status}`, { status: 502 });
+    return genericErrorResponse(502);
   }
   const proof = new Uint8Array(await response.arrayBuffer());
   return Response.json({

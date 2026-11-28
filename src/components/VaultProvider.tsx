@@ -1,18 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { decryptBackup } from "@/lib/backup";
 import { appendSealed, lastHash, sealEntry, verifyChain } from "@/lib/chain";
 import { loadFile, loadMeta, saveChildren, saveDraft, saveEntries, saveFile, saveSettings } from "@/lib/db";
 import { assertFileCount, metaFromFile } from "@/lib/files";
 import { buildVerificationExport } from "@/lib/export-json";
 import { buildRecordPdf } from "@/lib/pdf";
+import { RestoreError } from "@/lib/restore";
+import { safePreviewType } from "@/lib/safe-mime";
 import { uploadSnapshot } from "@/lib/sync";
 import { stampHash } from "@/lib/timestamps";
 import type { Attestation, Child, Draft, IntegrityReport, SealedEntry, Settings, VaultMeta } from "@/lib/types";
 import { emptyDraft } from "@/lib/draft";
 import { createMutationQueue } from "@/lib/queue";
-import { createVault, exportEncryptedBackup, restoreSnapshot, unlockVault, type OpenVault } from "@/lib/vault";
+import { createVault, exportEncryptedBackup, restoreFromBackup, unlockVault, type OpenVault } from "@/lib/vault";
 import { VaultContext, type VaultContextValue, type VaultStatus } from "./VaultContext";
 
 const emptySettings: Settings = {
@@ -98,7 +99,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   const persistDraft = useCallback(async (next: Draft | null) => {
     const vault = open.current;
     if (!vault) return;
-    await saveDraft(vault.key, next);
+    await saveDraft(vault.key, vault.meta.vaultId, next);
     vault.draft = next;
     setDraft(next);
   }, []);
@@ -117,7 +118,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         mimeType: file.type,
         lastModified: file.lastModified,
       });
-      await saveFile(vault.key, id, file);
+      await saveFile(vault.key, vault.meta.vaultId, id, file);
       added.push(meta);
     }
     await persistDraft({
@@ -137,14 +138,15 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     });
   }, [persistDraft]);
 
-  const fileUrl = useCallback(async (attachmentId: string, mimeType: string) => {
+  const fileUrl = useCallback(async (attachment: { id: string; kind: import("@/lib/types").AttachmentKind; name: string }) => {
     const vault = open.current;
     if (!vault) return undefined;
-    if (urls.current[attachmentId]) return urls.current[attachmentId];
-    const bytes = await loadFile(vault.key, attachmentId);
+    if (urls.current[attachment.id]) return urls.current[attachment.id];
+    const bytes = await loadFile(vault.key, vault.meta.vaultId, attachment.id);
     if (!bytes) return undefined;
-    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mimeType }));
-    urls.current[attachmentId] = url;
+    const type = safePreviewType(attachment.kind, attachment.name);
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
+    urls.current[attachment.id] = url;
     return url;
   }, []);
 
@@ -181,13 +183,16 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         originalOccurredAt: original ? new Date(original.payload.occurredAt) : undefined,
       });
       const next = appendSealed(vault.entries, sealed);
-      await saveEntries(vault.key, next);
-      await saveDraft(vault.key, null);
+      await saveEntries(vault.key, vault.meta.vaultId, next);
+      await saveDraft(vault.key, vault.meta.vaultId, null);
       vault.entries = next;
       vault.draft = null;
       setEntries(next);
       setDraft(null);
-      stampHash(sealed.hash, vault.settings.timestampPref)
+      stampHash(sealed.hash, vault.settings.timestampPref, {
+        vaultId: vault.meta.vaultId,
+        syncToken: vault.syncToken,
+      })
         .then((timestamp) =>
           enqueue(async () => {
             const current = open.current;
@@ -195,7 +200,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
             const updated = current.entries.map((entry) =>
               entry.hash === sealed.hash ? { ...entry, timestamp } : entry,
             );
-            await saveEntries(current.key, updated);
+            await saveEntries(current.key, current.meta.vaultId, updated);
             current.entries = updated;
             setEntries(updated);
           }),
@@ -209,7 +214,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     const vault = open.current;
     if (!vault) return;
     const next = [...vault.children, { id: crypto.randomUUID(), name: name.trim(), bornOn }];
-    await saveChildren(vault.key, next);
+    await saveChildren(vault.key, vault.meta.vaultId, next);
     vault.children = next;
     setKids(next);
   }, []);
@@ -218,7 +223,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     const vault = open.current;
     if (!vault) return;
     const next = vault.children.filter((c) => c.id !== id);
-    await saveChildren(vault.key, next);
+    await saveChildren(vault.key, vault.meta.vaultId, next);
     vault.children = next;
     setKids(next);
   }, []);
@@ -226,7 +231,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   const saveSettingsCb = useCallback(async (next: Settings) => {
     const vault = open.current;
     if (!vault) return;
-    await saveSettings(vault.key, next);
+    await saveSettings(vault.key, vault.meta.vaultId, next);
     vault.settings = next;
     setSettings(next);
   }, []);
@@ -237,7 +242,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     const fileBytes: Record<string, Uint8Array> = {};
     for (const entry of vault.entries) {
       for (const attachment of entry.attachments) {
-        const bytes = await loadFile(vault.key, attachment.id);
+        const bytes = await loadFile(vault.key, vault.meta.vaultId, attachment.id);
         if (bytes) fileBytes[attachment.id] = bytes;
       }
     }
@@ -252,7 +257,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     const fileBytes: Record<string, Uint8Array> = {};
     for (const entry of selected) {
       for (const attachment of entry.attachments) {
-        const bytes = await loadFile(vault.key, attachment.id);
+        const bytes = await loadFile(vault.key, vault.meta.vaultId, attachment.id);
         if (bytes) fileBytes[attachment.id] = bytes;
       }
     }
@@ -282,7 +287,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     const fileBytes: Record<string, Uint8Array> = {};
     for (const entry of selected) {
       for (const attachment of entry.attachments) {
-        const bytes = await loadFile(vault.key, attachment.id);
+        const bytes = await loadFile(vault.key, vault.meta.vaultId, attachment.id);
         if (bytes) fileBytes[attachment.id] = bytes;
       }
     }
@@ -315,11 +320,14 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     return enqueue(async () => {
       const vault = open.current;
       if (!vault) return;
-      const timestamp = await stampHash(entryHash, vault.settings.timestampPref);
+      const timestamp = await stampHash(entryHash, vault.settings.timestampPref, {
+        vaultId: vault.meta.vaultId,
+        syncToken: vault.syncToken,
+      });
       const updated = vault.entries.map((entry) =>
         entry.hash === entryHash ? { ...entry, timestamp } : entry,
       );
-      await saveEntries(vault.key, updated);
+      await saveEntries(vault.key, vault.meta.vaultId, updated);
       vault.entries = updated;
       setEntries(updated);
     });
@@ -332,15 +340,14 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     return new Blob([JSON.stringify(backup)], { type: "application/json" });
   }, []);
 
-  const restoreBackup = useCallback(async (passphrase: string, file: File) => {
+  const restoreBackup = useCallback(async (passphrase: string, file: File, replace = false) => {
     return enqueue(async () => {
-      const parsed = JSON.parse(await file.text());
-      const snapshot = await decryptBackup(passphrase, parsed);
-      const vault = await unlockVault(passphrase).catch(() =>
-        createVault(passphrase, snapshot.settings.displayName),
-      );
-      await restoreSnapshot(vault.key, vault.meta, snapshot);
-      const reopened = await unlockVault(passphrase);
+      const vault = open.current;
+      if (!vault) {
+        throw new RestoreError("Unlock the vault before restoring.", "PASSPHRASE");
+      }
+      const parsed = JSON.parse(await file.text()) as import("@/lib/types").BackupFile;
+      const reopened = await restoreFromBackup(vault, passphrase, parsed, replace ? "replace" : "apply");
       publish(reopened);
       setStatus("unlocked");
     });
@@ -350,10 +357,10 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     const vault = open.current;
     if (!vault) throw new Error("Locked");
     const backup = await exportEncryptedBackup(vault, passphrase);
-    const result = await uploadSnapshot(backup);
+    const result = await uploadSnapshot(backup, vault.syncToken);
     if (result.ok) {
       const next = { ...vault.settings, lastSyncAt: new Date().toISOString() };
-      await saveSettings(vault.key, next);
+      await saveSettings(vault.key, vault.meta.vaultId, next);
       vault.settings = next;
       setSettings(next);
     }

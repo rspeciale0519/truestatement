@@ -164,3 +164,88 @@ export function rfc3161StatusGranted(response: Uint8Array): boolean {
     return false;
   }
 }
+
+const SHA256_OID_BYTES = Uint8Array.of(0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01);
+
+function oidEqualsSha256(bytes: Uint8Array): boolean {
+  if (bytes.length !== SHA256_OID_BYTES.length) {
+    return false;
+  }
+  return SHA256_OID_BYTES.every((b, i) => b === bytes[i]);
+}
+
+function walk(bytes: Uint8Array, visit: (node: Tlv) => void): void {
+  let offset = 0;
+  while (offset < bytes.length) {
+    let node: Tlv;
+    let next: number;
+    try {
+      ({ tlv: node, next } = readTlv(bytes, offset));
+    } catch {
+      return;
+    }
+    visit(node);
+    if (node.tag === 0x30 || node.tag === 0x31 || (node.tag & 0x20) === 0x20) {
+      walk(node.value, visit);
+    }
+    offset = next;
+  }
+}
+
+function parseAsn1Time(tag: number, value: Uint8Array): Date | null {
+  const text = new TextDecoder().decode(value);
+  if (tag === 0x18) {
+    const m = text.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$/);
+    if (!m) {
+      return null;
+    }
+    return new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`);
+  }
+  if (tag === 0x17) {
+    const m = text.match(/^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$/);
+    if (!m) {
+      return null;
+    }
+    const year = Number(m[1]) < 50 ? 2000 + Number(m[1]) : 1900 + Number(m[1]);
+    return new Date(`${year}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`);
+  }
+  return null;
+}
+
+export interface Rfc3161Info {
+  imprintHex: string | null;
+  genTime: Date | null;
+  granted: boolean;
+}
+
+export function parseRfc3161(response: Uint8Array): Rfc3161Info {
+  let imprintHex: string | null = null;
+  let genTime: Date | null = null;
+  let sawSha256 = false;
+  walk(response, (node) => {
+    if (node.tag === 0x06 && oidEqualsSha256(node.value)) {
+      sawSha256 = true;
+    }
+    if (sawSha256 && node.tag === 0x04 && node.value.length === 32 && !imprintHex) {
+      imprintHex = Array.from(node.value, (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    if ((node.tag === 0x18 || node.tag === 0x17) && !genTime) {
+      genTime = parseAsn1Time(node.tag, node.value);
+    }
+  });
+  return { imprintHex, genTime, granted: rfc3161StatusGranted(response) };
+}
+
+export function rfc3161BindsHash(response: Uint8Array, hashHex: string): boolean {
+  const info = parseRfc3161(response);
+  return info.granted && info.imprintHex === hashHex.toLowerCase();
+}
+
+export const RFC3161_TIME_SKEW_MS = 2 * 60 * 60 * 1000;
+
+export function rfc3161TimeNear(genTime: Date | null, sealedAt: Date, skewMs = RFC3161_TIME_SKEW_MS): boolean {
+  if (!genTime || Number.isNaN(genTime.getTime())) {
+    return false;
+  }
+  return Math.abs(genTime.getTime() - sealedAt.getTime()) <= skewMs;
+}

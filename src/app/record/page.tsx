@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Disclaimer } from "@/components/Disclaimer";
+import { RestoreError } from "@/lib/restore";
 import { useVault } from "@/components/VaultContext";
 import { Button } from "@/components/ts/Button";
 import { ScreenTitle } from "@/components/ts/TopBar";
@@ -20,6 +21,7 @@ export default function RecordPage() {
   const [expanded, setExpanded] = useState(false);
   const [passphrase, setPassphrase] = useState("");
   const [message, setMessage] = useState<string | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<File | null>(null);
 
   const visible = expanded ? CATEGORIES : CATEGORIES.slice(0, PREVIEW_COUNT);
 
@@ -66,14 +68,26 @@ export default function RecordPage() {
     download(blob, "truestatement-backup.json", "application/json");
   }
 
-  async function onRestore(file: File | undefined) {
+  async function onRestore(file: File | undefined, replace = false) {
     if (!file) return;
     if (passphrase.length < 8) {
       setMessage("Enter the passphrase for this backup.");
       return;
     }
-    await restoreBackup(passphrase, file);
-    setMessage("Backup restored.");
+    setMessage(null);
+    try {
+      await restoreBackup(passphrase, file, replace);
+      setPendingRestore(null);
+      setMessage("Backup restored.");
+    } catch (error) {
+      if (error instanceof RestoreError && error.code === "NEEDS_REPLACE") {
+        setPendingRestore(file);
+        setMessage(error.message);
+        return;
+      }
+      setPendingRestore(null);
+      setMessage(error instanceof Error ? error.message : "Could not restore this backup.");
+    }
   }
 
   return (
@@ -161,6 +175,26 @@ export default function RecordPage() {
               />
             </label>
           </div>
+          {pendingRestore && (
+            <div className="mt-3 rounded-control border border-alert bg-alert-wash p-3">
+              <p className="text-sm text-ink">
+                This backup is not a continuation of the current record. Restoring it will replace what is on this
+                device.
+              </p>
+              <div className="mt-2 flex gap-2">
+                <Button
+                  variant="seal"
+                  onClick={() => void onRestore(pendingRestore, true)}
+                  data-testid="restore-replace"
+                >
+                  Replace this record
+                </Button>
+                <Button variant="secondary" onClick={() => setPendingRestore(null)}>
+                  Keep current
+                </Button>
+              </div>
+            </div>
+          )}
           {message && <p className="mt-2 text-sm">{message}</p>}
           <p className="mt-2 text-sm text-ink-2">The backup is ciphertext. A forgotten passphrase means unrecoverable data.</p>
         </section>

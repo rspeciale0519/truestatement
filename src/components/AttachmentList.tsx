@@ -21,7 +21,7 @@ export function AttachmentPreview({
 
   useEffect(() => {
     let cancelled = false;
-    fileUrl(attachment.id, attachment.mimeType).then(async (next) => {
+    fileUrl(attachment).then(async (next) => {
       if (cancelled || !next) return;
       setUrl(next);
       if (attachment.kind === "audio") {
@@ -33,7 +33,7 @@ export function AttachmentPreview({
     return () => {
       cancelled = true;
     };
-  }, [attachment.id, attachment.kind, attachment.mimeType, fileUrl]);
+  }, [attachment, fileUrl]);
 
   const ui = toUiAttachment(attachment, url);
 
@@ -53,7 +53,12 @@ export function AttachmentPreview({
         />
       )}
       {attachment.kind === "pdf" && url && (
-        <iframe title={attachment.name} src={url} className="h-56 w-full rounded-control border border-rule" />
+        <iframe
+          title={attachment.name}
+          src={url}
+          sandbox=""
+          className="h-56 w-full rounded-control border border-rule"
+        />
       )}
     </div>
   );

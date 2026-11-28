@@ -1,6 +1,8 @@
-import { attestationIsValid, requiresAttestation } from "./attestation";
-import { base64ToBytes, bytesToHex, hexToBytes, utf8Decode } from "./bytes";
+import { attestationIsValid, isBackdated, requiresAttestation } from "./attestation";
+import { base64ToBytes } from "./bytes";
 import { computeEntryHash, hashMaterial, sha256Hex } from "./hash";
+import { otsBitcoinAttested, otsConfirmsHash, parseOtsProof } from "./ots";
+import { parseRfc3161, rfc3161TimeNear } from "./rfc3161";
 import type {
   AttachmentMeta,
   Attestation,
@@ -122,9 +124,13 @@ export function replaceEntry(): never {
 export async function verifyTimestampProof(
   hash: string,
   proof: TimestampProof,
+  sealedAt?: string,
 ): Promise<IntegrityIssue | null> {
   if (proof.status === "pending") {
-    return null;
+    return {
+      severity: "warning",
+      message: "Independent timestamp is still pending",
+    };
   }
   if (proof.status === "failed") {
     return {
@@ -139,35 +145,43 @@ export async function verifyTimestampProof(
     };
   }
   const bytes = base64ToBytes(proof.proofBase64);
-  const asHex = bytesToHex(bytes);
-  const asUtf8 = utf8Decode(bytes);
-  const rawHash = hexToBytes(hash);
-  const binds =
-    asHex.includes(hash.toLowerCase()) ||
-    asUtf8.toLowerCase().includes(hash.toLowerCase()) ||
-    containsBytes(bytes, rawHash);
-  if (!binds) {
+  if (proof.method === "rfc3161") {
+    const info = parseRfc3161(bytes);
+    if (!info.granted || info.imprintHex !== hash.toLowerCase()) {
+      return {
+        severity: "break",
+        message: "Timestamp proof does not bind to this entry hash",
+      };
+    }
+    const sealed = sealedAt ? new Date(sealedAt) : null;
+    if (sealed && !rfc3161TimeNear(info.genTime, sealed)) {
+      return {
+        severity: "warning",
+        message: "RFC 3161 generation time is not near the seal time",
+      };
+    }
+    return null;
+  }
+  const ots = parseOtsProof(bytes);
+  if (!ots || !otsConfirmsHash(bytes, hash)) {
     return {
       severity: "break",
       message: "Timestamp proof does not bind to this entry hash",
     };
   }
-  return null;
-}
-
-function containsBytes(haystack: Uint8Array, needle: Uint8Array): boolean {
-  if (needle.length === 0 || needle.length > haystack.length) {
-    return false;
-  }
-  outer: for (let i = 0; i <= haystack.length - needle.length; i += 1) {
-    for (let j = 0; j < needle.length; j += 1) {
-      if (haystack[i + j] !== needle[j]) {
-        continue outer;
-      }
+  if (otsBitcoinAttested(bytes) || proof.status === "confirmed") {
+    if (proof.status === "confirmed" && !ots.bitcoin) {
+      return {
+        severity: "break",
+        message: "Timestamp is marked confirmed but has no Bitcoin attestation",
+      };
     }
-    return true;
+    return null;
   }
-  return false;
+  return {
+    severity: "warning",
+    message: "OpenTimestamps proof is submitted but not yet on Bitcoin",
+  };
 }
 
 export async function verifyChain(
@@ -227,11 +241,34 @@ export async function verifyChain(
       }
     }
 
+    const occurredAt = new Date(entry.payload.occurredAt);
+    const sealedAt = new Date(entry.sealedAt);
+    if (occurredAt.getTime() > sealedAt.getTime() + 60_000) {
+      warnings.push({
+        severity: "warning",
+        entryId: entry.payload.id,
+        message: "Event time is after the seal time",
+      });
+    }
+    if (isBackdated(occurredAt, sealedAt) && !entry.payload.attestation) {
+      breaks.push({
+        severity: "break",
+        entryId: entry.payload.id,
+        message: "Backdated entry is missing a required attestation",
+      });
+    }
     if (entry.payload.attestation) {
+      if (entry.payload.attestation.sealedAt !== entry.sealedAt) {
+        breaks.push({
+          severity: "break",
+          entryId: entry.payload.id,
+          message: "Attestation seal time does not match the entry seal time",
+        });
+      }
       const valid = attestationIsValid(
         entry.payload.attestation,
-        new Date(entry.payload.occurredAt),
-        new Date(entry.payload.attestation.sealedAt),
+        occurredAt,
+        sealedAt,
       );
       if (!valid) {
         warnings.push({
@@ -242,7 +279,7 @@ export async function verifyChain(
       }
     }
 
-    const tsIssue = await verifyTimestampProof(entry.hash, entry.timestamp);
+    const tsIssue = await verifyTimestampProof(entry.hash, entry.timestamp, entry.sealedAt);
     if (tsIssue) {
       const tagged = { ...tsIssue, entryId: entry.payload.id };
       if (tsIssue.severity === "break") {

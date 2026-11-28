@@ -5,49 +5,58 @@ export interface SyncResult {
   message: string;
 }
 
-export async function uploadSnapshot(backup: BackupFile): Promise<SyncResult> {
+function authHeaders(syncToken: string): HeadersInit {
+  return {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${syncToken}`,
+  };
+}
+
+export async function uploadSnapshot(backup: BackupFile, syncToken: string): Promise<SyncResult> {
+  const body = new Blob([JSON.stringify(backup)], { type: "application/json" });
   const init = await fetch("/api/sync", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "upload-url", vaultId: backup.vaultId }),
+    headers: authHeaders(syncToken),
+    body: JSON.stringify({ action: "upload-url", vaultId: backup.vaultId, size: body.size }),
   });
   if (init.status === 501) {
     return { ok: false, message: "Online copy is not configured on this server." };
   }
   if (!init.ok) {
-    return { ok: false, message: (await init.text()) || "Could not start sync." };
+    return { ok: false, message: "Could not start sync." };
   }
   const { uploadUrl, token } = (await init.json()) as { uploadUrl: string; token?: string };
-  const body = new Blob([JSON.stringify(backup)], { type: "application/json" });
   const put = await fetch(uploadUrl, {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
+      "x-upsert": "true",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body,
   });
   if (!put.ok) {
-    return { ok: false, message: "Upload of the encrypted copy failed." };
+    return { ok: false, message: "Could not start sync." };
   }
   const commit = await fetch("/api/sync", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders(syncToken),
     body: JSON.stringify({
       action: "commit",
       vaultId: backup.vaultId,
-      chainHead: backup.vaultId,
       size: body.size,
     }),
   });
   if (!commit.ok) {
-    return { ok: false, message: "Encrypted copy uploaded but metadata did not save." };
+    return { ok: false, message: "Could not start sync." };
   }
   return { ok: true, message: "Encrypted copy saved." };
 }
 
-export async function downloadSnapshot(vaultId: string): Promise<BackupFile | null> {
-  const response = await fetch(`/api/sync?vaultId=${encodeURIComponent(vaultId)}`);
+export async function downloadSnapshot(vaultId: string, syncToken: string): Promise<BackupFile | null> {
+  const response = await fetch(`/api/sync?vaultId=${encodeURIComponent(vaultId)}`, {
+    headers: { Authorization: `Bearer ${syncToken}` },
+  });
   if (response.status === 404 || response.status === 501) {
     return null;
   }
@@ -64,4 +73,3 @@ export async function downloadSnapshot(vaultId: string): Promise<BackupFile | nu
   const file = await fetch(data.downloadUrl);
   return (await file.json()) as BackupFile;
 }
-

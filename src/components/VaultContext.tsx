@@ -21,7 +21,7 @@ export interface VaultContextValue {
   persistDraft: (draft: Draft | null) => Promise<void>;
   addFiles: (files: File[]) => Promise<void>;
   removeFile: (id: string) => Promise<void>;
-  fileUrl: (attachmentId: string, mimeType: string) => Promise<string | undefined>;
+  fileUrl: (attachment: { id: string; kind: import("@/lib/types").AttachmentKind; name: string }) => Promise<string | undefined>;
   seal: (attestation?: Attestation) => Promise<SealedEntry>;
   addChild: (name: string, bornOn?: string) => Promise<void>;
   removeChild: (id: string) => Promise<void>;
@@ -30,7 +30,7 @@ export interface VaultContextValue {
   exportPdf: (entries: SealedEntry[]) => Promise<Uint8Array>;
   exportRecord: (entries: SealedEntry[]) => Promise<{ pdf: Uint8Array; json: Blob; jsonHash: string }>;
   exportBackup: (passphrase: string) => Promise<Blob>;
-  restoreBackup: (passphrase: string, file: File) => Promise<void>;
+  restoreBackup: (passphrase: string, file: File, replace?: boolean) => Promise<void>;
   syncNow: (passphrase: string) => Promise<string>;
   retryTimestamp: (entryHash: string) => Promise<void>;
 }

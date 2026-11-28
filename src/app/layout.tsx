@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import localFont from "next/font/local";
 import { Providers } from "@/components/Providers";
 import "./globals.css";
@@ -46,9 +47,13 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html lang="en" className={`${publicSans.variable} ${sourceSerif.variable} h-full antialiased`}>
+      <head>
+        {nonce ? <meta property="csp-nonce" content={nonce} /> : null}
+      </head>
       <body className="min-h-full bg-paper font-ui text-ink">
         <Providers>{children}</Providers>
       </body>

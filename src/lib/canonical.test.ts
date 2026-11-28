@@ -15,4 +15,10 @@ describe("canonical JSON", () => {
   it("keeps array order", () => {
     expect(canonicalize({ list: [2, 1] })).toBe('{"list":[2,1]}');
   });
+
+  it("rejects prototype keys", () => {
+    const sneaky = { b: 1, ["__proto__"]: { x: 1 } };
+    expect(() => canonicalize(sneaky)).toThrow(/prototype/);
+    expect(() => canonicalize({ constructor: { name: "Object" } })).toThrow(/prototype/);
+  });
 });
