@@ -22,6 +22,9 @@ export async function encryptBackup(
   snapshot: VaultSnapshot,
   iterations: number = KDF_ITERATIONS,
 ): Promise<BackupFile> {
+  if (passphrase.length < 8) {
+    throw new Error("A backup passphrase must be at least 8 characters.");
+  }
   const salt = randomBytes(16);
   const key = await deriveKey(passphrase, salt, iterations);
   const blob = await encryptBytes(

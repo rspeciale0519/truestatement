@@ -54,6 +54,22 @@ describe("hash chain", () => {
     expect(report.ok).toBe(false);
   });
 
+  it("covers seal time in the hash and detects a tampered sealedAt", async () => {
+    const sealed = await sealEntry({
+      payload: payload({ id: "e-seal-time" }),
+      attachments: [],
+      prevHash: null,
+      sealedAt: new Date("2026-03-12T18:00:00.000Z"),
+    });
+    const ok = await verifyChain([sealed]);
+    expect(ok.ok).toBe(true);
+
+    const tampered = { ...sealed, sealedAt: "2026-01-01T00:00:00.000Z" };
+    const report = await verifyChain([tampered]);
+    expect(report.ok).toBe(false);
+    expect(report.breaks.some((issue) => issue.message.includes("recomputed"))).toBe(true);
+  });
+
   it("forbids in-place edits", () => {
     expect(() => replaceEntry()).toThrow(/correction/);
   });

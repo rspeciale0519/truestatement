@@ -160,6 +160,10 @@ export async function listFileIds(): Promise<string[]> {
   return db.files.toCollection().primaryKeys() as Promise<string[]>;
 }
 
+export async function clearFiles(): Promise<void> {
+  await db.files.clear();
+}
+
 export async function wipeLocalData(): Promise<void> {
   await db.delete();
 }

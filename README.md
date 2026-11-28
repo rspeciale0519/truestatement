@@ -56,7 +56,6 @@ Names only; never commit values. See `.env.example`.
 | `OTS_CALENDAR_URLS` | Optional comma-separated OpenTimestamps calendars; defaults to the public calendars |
 | `SUPABASE_URL` | Optional. Free Supabase project URL for encrypted online copy |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-only. Used by `/api/sync` to store ciphertext |
-| `SYNC_SECRET` | Optional extra header check for `/api/sync` |
 
 The Next.js server never sees plaintext entries or files. Sync is optional.
 

@@ -8,6 +8,7 @@ import {
 } from "./crypto";
 import { bytesToBase64, base64ToBytes } from "./bytes";
 import {
+  clearFiles,
   loadChildren,
   loadDraft,
   loadEntries,
@@ -99,10 +100,25 @@ export async function snapshotOf(open: OpenVault): Promise<VaultSnapshot> {
   };
 }
 
+export async function assertVaultPassphrase(open: OpenVault, passphrase: string): Promise<void> {
+  if (passphrase.length < 8) {
+    throw new Error("Enter your vault passphrase (at least 8 characters).");
+  }
+  const key = await deriveKey(passphrase, base64ToBytes(open.meta.saltBase64), open.meta.iterations);
+  const ok = await verifyPassphrase(key, {
+    ivBase64: open.meta.verifierIvBase64,
+    ciphertextBase64: open.meta.verifierCtBase64,
+  });
+  if (!ok) {
+    throw new Error("That passphrase does not unlock this vault");
+  }
+}
+
 export async function exportEncryptedBackup(
   open: OpenVault,
   passphrase: string,
 ) {
+  await assertVaultPassphrase(open, passphrase);
   return encryptBackup(passphrase, await snapshotOf(open), open.meta.iterations);
 }
 
@@ -123,6 +139,7 @@ export async function restoreSnapshot(
   await saveChildren(key, snapshot.children);
   await saveSettings(key, snapshot.settings);
   await saveDraft(key, null);
+  await clearFiles();
   for (const file of snapshot.files) {
     await saveFile(key, file.id, base64ToBytes(file.bytesBase64));
   }

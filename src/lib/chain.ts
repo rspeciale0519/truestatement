@@ -75,11 +75,13 @@ export async function sealEntry(opts: {
     attestation: needs ? opts.attestation : undefined,
   };
 
+  const sealedAtIso = sealedAt.toISOString();
   const hash = await computeEntryHash({
     payload,
     attachments: opts.attachments,
     prevHash: opts.prevHash,
     attestation: payload.attestation ?? null,
+    sealedAt: sealedAtIso,
   });
 
   return {
@@ -87,7 +89,7 @@ export async function sealEntry(opts: {
     attachments: opts.attachments,
     prevHash: opts.prevHash,
     hash,
-    sealedAt: sealedAt.toISOString(),
+    sealedAt: sealedAtIso,
     timestamp: { status: "pending" },
   };
 }
@@ -192,6 +194,7 @@ export async function verifyChain(
         attachments: entry.attachments,
         prevHash: entry.prevHash,
         attestation: entry.payload.attestation ?? null,
+        sealedAt: entry.sealedAt,
       }),
     );
     if (recomputed !== entry.hash) {

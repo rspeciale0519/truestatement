@@ -7,7 +7,7 @@ TrueStatement is a private, single-user parenting record app (a phone-friendly P
 - Install: `pnpm install`
 - Dev server: `pnpm dev`
 - Build: `pnpm build` (start with `pnpm start`)
-- Env vars needed (names only): `RFC3161_TSA_URL`, `OTS_CALENDAR_URLS`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SYNC_SECRET`; source: Vercel env / local `.env.local` (never committed). See `.env.example`. All are optional; the app runs fully offline without them.
+- Env vars needed (names only): `RFC3161_TSA_URL`, `OTS_CALENDAR_URLS`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`; source: Vercel env / local `.env.local` (never committed). See `.env.example`. All are optional; the app runs fully offline without them.
 
 ## Code style
 - TypeScript strict. Formatter and linter: ESLint (`eslint-config-next`). Run `pnpm lint`.

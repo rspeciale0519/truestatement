@@ -9,14 +9,6 @@ function supabaseConfig() {
   return { url, key };
 }
 
-function authorize(request: Request): boolean {
-  const secret = process.env.SYNC_SECRET;
-  if (!secret) {
-    return true;
-  }
-  return request.headers.get("x-sync-secret") === secret;
-}
-
 function restHeaders(key: string, extra?: Record<string, string>) {
   return {
     apikey: key,
@@ -27,9 +19,6 @@ function restHeaders(key: string, extra?: Record<string, string>) {
 }
 
 export async function GET(request: Request) {
-  if (!authorize(request)) {
-    return new Response("Unauthorized", { status: 401 });
-  }
   const cfg = supabaseConfig();
   if (!cfg) {
     return new Response("Sync is not configured", { status: 501 });
@@ -62,9 +51,6 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!authorize(request)) {
-    return new Response("Unauthorized", { status: 401 });
-  }
   const cfg = supabaseConfig();
   if (!cfg) {
     return new Response("Sync is not configured", { status: 501 });

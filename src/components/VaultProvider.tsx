@@ -10,6 +10,7 @@ import { uploadSnapshot } from "@/lib/sync";
 import { stampHash } from "@/lib/timestamps";
 import type { Attestation, Child, Draft, IntegrityReport, SealedEntry, Settings, VaultMeta } from "@/lib/types";
 import { emptyDraft } from "@/lib/draft";
+import { createMutationQueue } from "@/lib/queue";
 import { createVault, exportEncryptedBackup, restoreSnapshot, unlockVault, type OpenVault } from "@/lib/vault";
 import { VaultContext, type VaultContextValue, type VaultStatus } from "./VaultContext";
 
@@ -22,6 +23,7 @@ const emptySettings: Settings = {
 export function VaultProvider({ children }: { children: React.ReactNode }) {
   const open = useRef<OpenVault | null>(null);
   const urls = useRef<Record<string, string>>({});
+  const enqueue = useRef(createMutationQueue()).current;
   const [status, setStatus] = useState<VaultStatus>("loading");
   const [error, setError] = useState<string | null>(null);
   const [meta, setMeta] = useState<VaultMeta | null>(null);
@@ -128,57 +130,61 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const seal = useCallback(async (attestation?: Attestation) => {
-    const vault = open.current;
-    if (!vault?.draft) {
-      throw new Error("Nothing to seal");
-    }
-    const original = vault.draft.correctsId
-      ? vault.entries.find((e) => e.payload.id === vault.draft?.correctsId)
-      : undefined;
-    const occurredAt = new Date(vault.draft.occurredAt);
-    const sealedAt = attestation ? new Date(attestation.sealedAt) : new Date();
-    const sealed = await sealEntry({
-      payload: {
-        id: vault.draft.id,
-        body: vault.draft.body,
-        category: vault.draft.category,
-        childIds: vault.draft.childIds,
-        people: vault.draft.people.filter((p) => p.name.trim()),
-        occurredAt: occurredAt.toISOString(),
-        place: vault.draft.place.trim() || undefined,
-        incident: vault.draft.incident,
-        isImport: vault.draft.isImport,
-        importSource: vault.draft.importSource.trim() || undefined,
-        attachmentIds: vault.draft.attachments.map((a) => a.id),
-        correctsId: vault.draft.correctsId,
-      },
-      attachments: vault.draft.attachments,
-      prevHash: lastHash(vault.entries),
-      sealedAt,
-      attestation,
-      originalOccurredAt: original ? new Date(original.payload.occurredAt) : undefined,
+    return enqueue(async () => {
+      const vault = open.current;
+      if (!vault?.draft) {
+        throw new Error("Nothing to seal");
+      }
+      const original = vault.draft.correctsId
+        ? vault.entries.find((e) => e.payload.id === vault.draft?.correctsId)
+        : undefined;
+      const occurredAt = new Date(vault.draft.occurredAt);
+      const sealedAt = attestation ? new Date(attestation.sealedAt) : new Date();
+      const sealed = await sealEntry({
+        payload: {
+          id: vault.draft.id,
+          body: vault.draft.body,
+          category: vault.draft.category,
+          childIds: vault.draft.childIds,
+          people: vault.draft.people.filter((p) => p.name.trim()),
+          occurredAt: occurredAt.toISOString(),
+          place: vault.draft.place.trim() || undefined,
+          incident: vault.draft.incident,
+          isImport: vault.draft.isImport,
+          importSource: vault.draft.importSource.trim() || undefined,
+          attachmentIds: vault.draft.attachments.map((a) => a.id),
+          correctsId: vault.draft.correctsId,
+        },
+        attachments: vault.draft.attachments,
+        prevHash: lastHash(vault.entries),
+        sealedAt,
+        attestation,
+        originalOccurredAt: original ? new Date(original.payload.occurredAt) : undefined,
+      });
+      const next = appendSealed(vault.entries, sealed);
+      await saveEntries(vault.key, next);
+      await saveDraft(vault.key, null);
+      vault.entries = next;
+      vault.draft = null;
+      setEntries(next);
+      setDraft(null);
+      stampHash(sealed.hash, vault.settings.timestampPref)
+        .then((timestamp) =>
+          enqueue(async () => {
+            const current = open.current;
+            if (!current) return;
+            const updated = current.entries.map((entry) =>
+              entry.hash === sealed.hash ? { ...entry, timestamp } : entry,
+            );
+            await saveEntries(current.key, updated);
+            current.entries = updated;
+            setEntries(updated);
+          }),
+        )
+        .catch(() => undefined);
+      return sealed;
     });
-    const next = appendSealed(vault.entries, sealed);
-    await saveEntries(vault.key, next);
-    await saveDraft(vault.key, null);
-    vault.entries = next;
-    vault.draft = null;
-    setEntries(next);
-    setDraft(null);
-    stampHash(sealed.hash, vault.settings.timestampPref)
-      .then(async (timestamp) => {
-        const current = open.current;
-        if (!current) return;
-        const updated = current.entries.map((entry) =>
-          entry.hash === sealed.hash ? { ...entry, timestamp } : entry,
-        );
-        await saveEntries(current.key, updated);
-        current.entries = updated;
-        setEntries(updated);
-      })
-      .catch(() => undefined);
-    return sealed;
-  }, []);
+  }, [enqueue]);
 
   const addChild = useCallback(async (name: string, bornOn?: string) => {
     const vault = open.current;
@@ -248,14 +254,18 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const restoreBackup = useCallback(async (passphrase: string, file: File) => {
-    const parsed = JSON.parse(await file.text());
-    const snapshot = await decryptBackup(passphrase, parsed);
-    const vault = await unlockVault(passphrase).catch(() => createVault(passphrase, snapshot.settings.displayName));
-    await restoreSnapshot(vault.key, vault.meta, snapshot);
-    const reopened = await unlockVault(passphrase);
-    publish(reopened);
-    setStatus("unlocked");
-  }, [publish]);
+    return enqueue(async () => {
+      const parsed = JSON.parse(await file.text());
+      const snapshot = await decryptBackup(passphrase, parsed);
+      const vault = await unlockVault(passphrase).catch(() =>
+        createVault(passphrase, snapshot.settings.displayName),
+      );
+      await restoreSnapshot(vault.key, vault.meta, snapshot);
+      const reopened = await unlockVault(passphrase);
+      publish(reopened);
+      setStatus("unlocked");
+    });
+  }, [enqueue, publish]);
 
   const syncNow = useCallback(async (passphrase: string) => {
     const vault = open.current;

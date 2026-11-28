@@ -20,6 +20,7 @@ export interface HashInput {
   attachments: AttachmentSealFields[];
   prevHash: string | null;
   attestation: Attestation | null;
+  sealedAt: string;
 }
 
 export async function sha256Hex(data: Uint8Array | string): Promise<string> {
@@ -51,6 +52,7 @@ export function hashMaterial(input: HashInput): HashInput {
     attachments: attachmentHashList(input.attachments),
     prevHash: input.prevHash,
     attestation,
+    sealedAt: input.sealedAt,
   };
 }
 

@@ -50,5 +50,5 @@ async function handleShare(request) {
   }
   const text = [form.get("title"), form.get("text"), form.get("url")].filter(Boolean).join("\n");
   await cache.put("/share-text", new Response(text || "", { headers: { "Content-Type": "text/plain" } }));
-  return Response.redirect("/log?shared=1", 303);
+  return Response.redirect(new URL("/log?shared=1", request.url), 303);
 }
