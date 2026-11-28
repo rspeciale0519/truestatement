@@ -12,7 +12,7 @@ This is open source software for keeping your own notes. It is not a court filin
 - Entries: what happened, category, optional child, people, time, optional place, incident flag, optional import mark.
 - Backdated entries (event time more than about 15 minutes before seal time) require an on-screen attestation and typed name or initials. That attestation is hashed with the entry.
 - Optional attachments: audio, spreadsheets, images, documents, and PDFs. Each file is SHA-256 hashed, encrypted in 1 MB chunks, and listed in the seal.
-- Independent timestamps via OpenTimestamps (free, no API key) or an optional public RFC 3161 TSA.
+- Independent timestamps via OpenTimestamps (free, no API key) or an optional public RFC 3161 TSA. Proofs are stored, but status is **unverified, check externally** until a real signature / Bitcoin attestation is verified. The app never marks them confirmed on its own.
 - Integrity check recomputes the chain, file hashes, and timestamp proofs.
 - Client-side PDF export with a cover, entries, embedded images, and a verification appendix.
 - Optional encrypted online copy (ciphertext only) and an encrypted backup file.
@@ -64,11 +64,13 @@ The Next.js server never sees plaintext entries or files. Sync is optional.
 Do not create a cloud project until you want sync.
 
 1. Create a free [Supabase](https://supabase.com) project.
-2. Run `supabase/schema.sql` in the SQL editor (creates `vault_snapshots` and a private `vault-backups` bucket).
+2. Run `supabase/schema.sql` in the SQL editor (creates `vault_snapshots`, `vault_auth`, and a private `vault-backups` bucket limited to 32 MB JSON).
 3. Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in Vercel (or `.env.local`).
 4. In the app, You → enable sync → Sync now.
 
 Until those env vars exist, `/api/sync` returns 501 and the app stays local-only.
+
+`/api/sync` and `/api/stamp` apply an in-memory per-IP rate limit (30 requests / 15 minutes). It is best effort: it lives in that server process only, resets on deploy, and is not shared across instances.
 
 ## Deploy (Vercel free tier)
 

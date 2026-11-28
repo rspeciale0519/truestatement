@@ -53,12 +53,18 @@ export function AttachmentPreview({
         />
       )}
       {attachment.kind === "pdf" && url && (
-        <iframe
-          title={attachment.name}
-          src={url}
-          sandbox=""
-          className="h-56 w-full rounded-control border border-rule"
-        />
+        <div className="flex flex-col gap-2">
+          <object
+            title={attachment.name}
+            data={url}
+            type="application/pdf"
+            className="h-56 w-full rounded-control border border-rule"
+          >
+            <a href={url} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold underline">
+              Open PDF
+            </a>
+          </object>
+        </div>
       )}
     </div>
   );

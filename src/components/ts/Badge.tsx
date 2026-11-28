@@ -13,7 +13,7 @@ const map: Record<BadgeKind, { label: string; icon: ReactNode; cls: string }> = 
   import: { label: "Import", icon: <FileInput size={14} aria-hidden />, cls: "bg-sunk text-ink-2" },
   incident: { label: "Incident", icon: <TriangleExclamationPoint size={14} aria-hidden />, cls: "bg-alert-wash text-alert" },
   amended: { label: "Corrected", icon: <PencilLine size={14} aria-hidden />, cls: "bg-sunk text-ink" },
-  timestamp: { label: "Timestamp confirmed", icon: <CloudCheck size={14} aria-hidden />, cls: "bg-verified-wash text-verified" },
+  timestamp: { label: "Timestamp unverified, check externally", icon: <CloudCheck size={14} aria-hidden />, cls: "bg-sunk text-ink-2" },
   "timestamp-pending": { label: "Timestamp pending", icon: <Hourglass size={14} aria-hidden />, cls: "bg-sunk text-ink-2" },
 };
 

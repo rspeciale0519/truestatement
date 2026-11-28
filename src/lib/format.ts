@@ -57,7 +57,7 @@ export function timestampLabel(status: TimestampStatus): string {
     case "submitted":
       return "Timestamp submitted";
     case "confirmed":
-      return "Timestamp confirmed";
+      return "Timestamp unverified, check externally";
     case "failed":
       return "Timestamp failed";
     default:

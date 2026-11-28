@@ -146,6 +146,8 @@ export interface VaultMeta {
   verifierIvBase64: string;
   verifierCtBase64: string;
   createdAt: string;
+  /** True once records are AES-GCM bound with AAD. Missing on pre-AAD vaults. */
+  aadBound?: boolean;
 }
 
 export interface IntegrityIssue {
@@ -173,4 +175,6 @@ export interface BackupFile {
   };
   ivBase64: string;
   ciphertextBase64: string;
+  /** Present on backups encrypted with AAD. */
+  aad?: true;
 }

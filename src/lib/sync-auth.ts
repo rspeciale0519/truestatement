@@ -6,9 +6,24 @@ import { utf8Encode } from "./bytes";
 export const MAX_SYNC_BYTES = 32 * 1024 * 1024;
 export const SYNC_TOKEN_HEADER = "x-vault-token";
 
+export class TokenStoreError extends Error {
+  constructor(message = "token-store") {
+    super(message);
+    this.name = "TokenStoreError";
+  }
+}
+
+export class TokenConflictError extends Error {
+  constructor() {
+    super("token-conflict");
+    this.name = "TokenConflictError";
+  }
+}
+
 export interface TokenStore {
   getHash(vaultId: string): Promise<string | null>;
   putHash(vaultId: string, tokenHash: string): Promise<void>;
+  replaceHash(vaultId: string, tokenHash: string): Promise<void>;
 }
 
 export function memoryTokenStore(seed?: Map<string, string>): TokenStore {
@@ -18,6 +33,12 @@ export function memoryTokenStore(seed?: Map<string, string>): TokenStore {
       return map.get(vaultId) ?? null;
     },
     async putHash(vaultId, tokenHash) {
+      if (map.has(vaultId) && map.get(vaultId) !== tokenHash) {
+        throw new TokenConflictError();
+      }
+      map.set(vaultId, tokenHash);
+    },
+    async replaceHash(vaultId, tokenHash) {
       map.set(vaultId, tokenHash);
     },
   };
@@ -62,10 +83,40 @@ export async function authorizeVaultToken(
   const presented = await hashSyncToken(token);
   const stored = await store.getHash(vaultId);
   if (!stored) {
-    await store.putHash(vaultId, presented);
-    return "ok";
+    try {
+      await store.putHash(vaultId, presented);
+      return "ok";
+    } catch (error) {
+      if (error instanceof TokenConflictError) {
+        return "unauthorized";
+      }
+      throw error;
+    }
   }
   return timingSafeEqual(stored, presented) ? "ok" : "unauthorized";
+}
+
+/** Replace the stored hash. Requires the current token; never first-writes. */
+export async function rotateVaultToken(
+  vaultId: string,
+  previous: string | null,
+  next: string | null,
+  store: TokenStore,
+): Promise<"ok" | "unauthorized"> {
+  assertVaultId(vaultId);
+  if (!previous || previous.length < 32 || !next || next.length < 32) {
+    return "unauthorized";
+  }
+  const stored = await store.getHash(vaultId);
+  if (!stored) {
+    return "unauthorized";
+  }
+  const previousHash = await hashSyncToken(previous);
+  if (!timingSafeEqual(stored, previousHash)) {
+    return "unauthorized";
+  }
+  await store.replaceHash(vaultId, await hashSyncToken(next));
+  return "ok";
 }
 
 export function withinSizeCap(size: unknown): boolean {

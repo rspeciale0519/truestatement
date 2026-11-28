@@ -356,17 +356,17 @@ export async function buildRecordPdf(input: PdfInput): Promise<Uint8Array> {
     page.drawText(formatUtcStamp(entry.payload.occurredAt), { x: MARGIN + 50, y, size: 8, font: ctx.sans, color: INK });
     page.drawText(formatUtcStamp(entry.sealedAt), { x: MARGIN + 160, y, size: 8, font: ctx.sans, color: INK });
     const ts =
-      entry.timestamp.status === "confirmed"
-        ? "Confirmed"
-        : entry.timestamp.status === "failed"
-          ? "Failed"
-          : "Pending at export";
+      entry.timestamp.status === "failed"
+        ? "Failed"
+        : entry.timestamp.status === "pending"
+          ? "Pending at export"
+          : "Unverified, check externally";
     page.drawText(ts, {
       x: MARGIN + 270,
       y,
       size: 8,
       font: ctx.sansBold,
-      color: entry.timestamp.status === "confirmed" ? VERIFIED : INK2,
+      color: INK2,
     });
     page.drawText(entry.prevHash ? groupHash(entry.prevHash, 2) : "None, first entry", {
       x: MARGIN + 390,

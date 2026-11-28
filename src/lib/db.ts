@@ -5,8 +5,10 @@ import {
   decryptJson,
   encryptBytes,
   encryptJson,
+  rebindAad,
   type EncryptedBlob,
 } from "./crypto";
+import { utf8Decode } from "./bytes";
 import { FILE_CHUNK_BYTES } from "./files";
 import type { Child, Draft, SealedEntry, Settings, VaultMeta } from "./types";
 
@@ -14,6 +16,7 @@ interface EncryptedRow {
   id: string;
   ivBase64: string;
   ciphertextBase64: string;
+  legacy?: boolean;
 }
 
 interface FileRecord {
@@ -64,7 +67,25 @@ async function getRecord(id: string): Promise<EncryptedBlob | undefined> {
   if (!row) {
     return undefined;
   }
-  return { ivBase64: row.ivBase64, ciphertextBase64: row.ciphertextBase64 };
+  return { ivBase64: row.ivBase64, ciphertextBase64: row.ciphertextBase64, legacy: row.legacy };
+}
+
+async function readJsonRecord<T>(
+  key: CryptoKey,
+  vaultId: string,
+  id: string,
+  legacy: boolean,
+): Promise<T | undefined> {
+  const blob = await getRecord(id);
+  if (!blob) {
+    return undefined;
+  }
+  if (legacy || blob.legacy) {
+    const upgraded = await rebindAad(key, blob, aad(vaultId, id));
+    await putRecord(id, upgraded.blob);
+    return JSON.parse(utf8Decode(upgraded.plaintext)) as T;
+  }
+  return decryptJson<T>(key, blob, aad(vaultId, id));
 }
 
 function aad(vaultId: string, recordId: string): Uint8Array {
@@ -79,24 +100,20 @@ export async function saveEntries(
   await putRecord(KEYS.entries, await encryptJson(key, entries, aad(vaultId, KEYS.entries)));
 }
 
-export async function loadEntries(key: CryptoKey, vaultId: string): Promise<SealedEntry[]> {
-  const blob = await getRecord(KEYS.entries);
-  if (!blob) {
-    return [];
-  }
-  return decryptJson<SealedEntry[]>(key, blob, aad(vaultId, KEYS.entries));
+export async function loadEntries(
+  key: CryptoKey,
+  vaultId: string,
+  legacy = false,
+): Promise<SealedEntry[]> {
+  return (await readJsonRecord<SealedEntry[]>(key, vaultId, KEYS.entries, legacy)) ?? [];
 }
 
 export async function saveChildren(key: CryptoKey, vaultId: string, children: Child[]): Promise<void> {
   await putRecord(KEYS.children, await encryptJson(key, children, aad(vaultId, KEYS.children)));
 }
 
-export async function loadChildren(key: CryptoKey, vaultId: string): Promise<Child[]> {
-  const blob = await getRecord(KEYS.children);
-  if (!blob) {
-    return [];
-  }
-  return decryptJson<Child[]>(key, blob, aad(vaultId, KEYS.children));
+export async function loadChildren(key: CryptoKey, vaultId: string, legacy = false): Promise<Child[]> {
+  return (await readJsonRecord<Child[]>(key, vaultId, KEYS.children, legacy)) ?? [];
 }
 
 export async function saveDraft(key: CryptoKey, vaultId: string, draft: Draft | null): Promise<void> {
@@ -107,24 +124,22 @@ export async function saveDraft(key: CryptoKey, vaultId: string, draft: Draft | 
   await putRecord(KEYS.draft, await encryptJson(key, draft, aad(vaultId, KEYS.draft)));
 }
 
-export async function loadDraft(key: CryptoKey, vaultId: string): Promise<Draft | null> {
-  const blob = await getRecord(KEYS.draft);
-  if (!blob) {
-    return null;
-  }
-  return decryptJson<Draft>(key, blob, aad(vaultId, KEYS.draft));
+export async function loadDraft(key: CryptoKey, vaultId: string, legacy = false): Promise<Draft | null> {
+  return (await readJsonRecord<Draft>(key, vaultId, KEYS.draft, legacy)) ?? null;
 }
 
 export async function saveSettings(key: CryptoKey, vaultId: string, settings: Settings): Promise<void> {
   await putRecord(KEYS.settings, await encryptJson(key, settings, aad(vaultId, KEYS.settings)));
 }
 
-export async function loadSettings(key: CryptoKey, vaultId: string): Promise<Settings> {
-  const blob = await getRecord(KEYS.settings);
-  if (!blob) {
-    return { displayName: "", syncEnabled: false, timestampPref: "opentimestamps" };
-  }
-  return decryptJson<Settings>(key, blob, aad(vaultId, KEYS.settings));
+export async function loadSettings(key: CryptoKey, vaultId: string, legacy = false): Promise<Settings> {
+  return (
+    (await readJsonRecord<Settings>(key, vaultId, KEYS.settings, legacy)) ?? {
+      displayName: "",
+      syncEnabled: false,
+      timestampPref: "opentimestamps",
+    }
+  );
 }
 
 export async function saveFile(
@@ -149,6 +164,7 @@ export async function loadFile(
   key: CryptoKey,
   vaultId: string,
   id: string,
+  legacy = false,
 ): Promise<Uint8Array | undefined> {
   const row = await db.files.get(id);
   if (!row) {
@@ -157,16 +173,27 @@ export async function loadFile(
   const extra = aad(vaultId, id);
   const parts: Uint8Array[] = [];
   let total = 0;
+  let upgraded = false;
   for (const chunk of row.chunks) {
-    const bytes = await decryptBytes(key, chunk, extra);
-    parts.push(bytes);
-    total += bytes.length;
+    if (legacy || chunk.legacy) {
+      const rebound = await rebindAad(key, chunk, extra);
+      parts.push(rebound.plaintext);
+      total += rebound.plaintext.length;
+      upgraded = true;
+    } else {
+      const bytes = await decryptBytes(key, chunk, extra);
+      parts.push(bytes);
+      total += bytes.length;
+    }
   }
   const out = new Uint8Array(total);
   let offset = 0;
   for (const part of parts) {
     out.set(part, offset);
     offset += part.length;
+  }
+  if (upgraded) {
+    await saveFile(key, vaultId, id, out);
   }
   return out;
 }

@@ -11,6 +11,8 @@ const SYNC_TOKEN_INFO = utf8Encode("truestatement-sync-v1");
 export interface EncryptedBlob {
   ivBase64: string;
   ciphertextBase64: string;
+  /** Pre-AAD ciphertext. Decrypt without AAD, then re-encrypt with AAD. */
+  legacy?: boolean;
 }
 
 export interface VaultSecrets {
@@ -128,24 +130,22 @@ export async function decryptBytes(
 ): Promise<Uint8Array> {
   const iv = base64ToBytes(blob.ivBase64);
   const ciphertext = base64ToBytes(blob.ciphertextBase64);
-  try {
-    const plaintext = await subtle().decrypt(
-      aesParams(iv, aad),
-      key,
-      ciphertext as BufferSource,
-    );
-    return new Uint8Array(plaintext);
-  } catch (error) {
-    if (!aad) {
-      throw error;
-    }
-    const plaintext = await subtle().decrypt(
-      aesParams(iv),
-      key,
-      ciphertext as BufferSource,
-    );
-    return new Uint8Array(plaintext);
-  }
+  const plaintext = await subtle().decrypt(
+    blob.legacy ? aesParams(iv) : aesParams(iv, aad),
+    key,
+    ciphertext as BufferSource,
+  );
+  return new Uint8Array(plaintext);
+}
+
+/** Decrypt a legacy (no-AAD) blob and return a new AAD-bound blob. */
+export async function rebindAad(
+  key: CryptoKey,
+  blob: EncryptedBlob,
+  aad: Uint8Array,
+): Promise<{ plaintext: Uint8Array; blob: EncryptedBlob }> {
+  const plaintext = await decryptBytes(key, { ...blob, legacy: true });
+  return { plaintext, blob: await encryptBytes(key, plaintext, aad) };
 }
 
 export async function encryptJson(

@@ -16,7 +16,7 @@ describe("OpenTimestamps proofs", () => {
     expect(otsConfirmsHash(wrapped, OTHER)).toBe(false);
   });
 
-  it("treats pending as a warning and bitcoin as confirmed", async () => {
+  it("treats pending and Bitcoin-tagged proofs as unverified, never confirmed", async () => {
     const pending = wrapOtsProof(HASH, PENDING_TAG);
     const pendingIssue = await verifyTimestampProof(HASH, {
       status: "submitted",
@@ -26,12 +26,21 @@ describe("OpenTimestamps proofs", () => {
     expect(pendingIssue?.severity).toBe("warning");
 
     const bitcoin = wrapOtsProof(HASH, concatBytes(PENDING_TAG, BITCOIN_TAG));
-    const confirmed = await verifyTimestampProof(HASH, {
+    const tagged = await verifyTimestampProof(HASH, {
       status: "submitted",
       method: "opentimestamps",
       proofBase64: bytesToBase64(bitcoin),
     });
-    expect(confirmed).toBeNull();
+    expect(tagged?.severity).toBe("warning");
+    expect(tagged?.message).toMatch(/unverified, check externally/i);
+
+    const labeledConfirmed = await verifyTimestampProof(HASH, {
+      status: "confirmed",
+      method: "opentimestamps",
+      proofBase64: bytesToBase64(bitcoin),
+    });
+    expect(labeledConfirmed?.severity).toBe("warning");
+    expect(labeledConfirmed?.message).toMatch(/unverified/i);
 
     const swapped = await verifyTimestampProof(OTHER, {
       status: "submitted",

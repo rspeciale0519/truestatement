@@ -7,9 +7,13 @@ import {
   objectUrlPath,
   parseVaultIdParam,
   readVaultToken,
+  rotateVaultToken,
+  TokenConflictError,
+  TokenStoreError,
   type TokenStore,
   withinSizeCap,
 } from "@/lib/sync-auth";
+import { timingSafeEqual } from "@/lib/timing";
 
 const BUCKET = "vault-backups";
 
@@ -37,25 +41,56 @@ function restHeaders(key: string, extra?: Record<string, string>) {
 }
 
 export function supabaseTokenStore(cfg: SyncConfig, fetchFn: typeof fetch = fetch): TokenStore {
+  async function getHash(vaultId: string): Promise<string | null> {
+    const response = await fetchFn(
+      `${cfg.url}/rest/v1/vault_auth?vault_id=eq.${vaultId}&select=token_hash`,
+      { headers: restHeaders(cfg.key), signal: fetchTimeout() },
+    );
+    if (response.status !== 200) {
+      throw new TokenStoreError(`vault_auth read ${response.status}`);
+    }
+    const rows = (await response.json()) as unknown;
+    if (!Array.isArray(rows)) {
+      throw new TokenStoreError("vault_auth read shape");
+    }
+    if (rows.length === 0) {
+      return null;
+    }
+    const hash = (rows[0] as { token_hash?: string })?.token_hash;
+    return typeof hash === "string" ? hash : null;
+  }
+
   return {
-    async getHash(vaultId) {
-      const response = await fetchFn(
-        `${cfg.url}/rest/v1/vault_auth?vault_id=eq.${vaultId}&select=token_hash`,
-        { headers: restHeaders(cfg.key), signal: fetchTimeout() },
-      );
-      if (!response.ok) {
-        return null;
-      }
-      const rows = (await response.json()) as { token_hash?: string }[];
-      return rows[0]?.token_hash ?? null;
-    },
+    getHash,
     async putHash(vaultId, tokenHash) {
-      await fetchFn(`${cfg.url}/rest/v1/vault_auth`, {
+      const response = await fetchFn(`${cfg.url}/rest/v1/vault_auth`, {
         method: "POST",
         headers: restHeaders(cfg.key, { Prefer: "return=minimal" }),
         body: JSON.stringify({ vault_id: vaultId, token_hash: tokenHash }),
         signal: fetchTimeout(),
       });
+      if (response.status === 201) {
+        return;
+      }
+      if (response.status === 409) {
+        const existing = await getHash(vaultId);
+        if (existing && timingSafeEqual(existing, tokenHash)) {
+          return;
+        }
+        throw new TokenConflictError();
+      }
+      throw new TokenStoreError(`vault_auth write ${response.status}`);
+    },
+    async replaceHash(vaultId, tokenHash) {
+      const response = await fetchFn(`${cfg.url}/rest/v1/vault_auth?vault_id=eq.${vaultId}`, {
+        method: "PATCH",
+        headers: restHeaders(cfg.key, { Prefer: "return=minimal" }),
+        body: JSON.stringify({ token_hash: tokenHash }),
+        signal: fetchTimeout(),
+      });
+      if (response.status !== 200 && response.status !== 204) {
+        throw new TokenStoreError(`vault_auth rotate ${response.status}`);
+      }
     },
   };
 }
@@ -97,6 +132,14 @@ async function authorize(request: Request, vaultId: string, store: TokenStore) {
   return authorizeVaultToken(vaultId, token, store);
 }
 
+function signedUrlPayload(data: { signedURL?: string; signedUrl?: string }, cfg: SyncConfig): string | null {
+  const signed = data.signedURL ?? data.signedUrl;
+  if (!signed) {
+    return null;
+  }
+  return signed.startsWith("http") ? signed : `${cfg.url}/storage/v1${signed}`;
+}
+
 async function handleGet(
   request: Request,
   cfg: SyncConfig,
@@ -124,11 +167,10 @@ async function handleGet(
     return genericErrorResponse(502);
   }
   const data = (await sign.json()) as { signedURL?: string; signedUrl?: string };
-  const signed = data.signedURL ?? data.signedUrl;
-  if (!signed) {
+  const downloadUrl = signedUrlPayload(data, cfg);
+  if (!downloadUrl) {
     return genericErrorResponse(502);
   }
-  const downloadUrl = signed.startsWith("http") ? signed : `${cfg.url}/storage/v1${signed}`;
   return Response.json({ downloadUrl });
 }
 
@@ -138,9 +180,9 @@ async function handlePost(
   store: TokenStore,
   fetchFn: typeof fetch,
 ): Promise<Response> {
-  let body: { action?: string; vaultId?: string; size?: number };
+  let body: { action?: string; vaultId?: string; size?: number; token?: string };
   try {
-    body = (await request.json()) as { action?: string; vaultId?: string; size?: number };
+    body = (await request.json()) as { action?: string; vaultId?: string; size?: number; token?: string };
   } catch {
     return genericErrorResponse(400);
   }
@@ -148,6 +190,15 @@ async function handlePost(
   if (!vaultId) {
     return genericErrorResponse(400);
   }
+
+  if (body.action === "rotate-token") {
+    const result = await rotateVaultToken(vaultId, readVaultToken(request), body.token ?? null, store);
+    if (result !== "ok") {
+      return genericErrorResponse(401);
+    }
+    return Response.json({ ok: true });
+  }
+
   if ((await authorize(request, vaultId, store)) !== "ok") {
     return genericErrorResponse(401);
   }
@@ -158,7 +209,7 @@ async function handlePost(
     }
     const sign = await fetchFn(`${cfg.url}/storage/v1/object/upload/sign/${BUCKET}/${path}`, {
       method: "POST",
-      headers: restHeaders(cfg.key),
+      headers: restHeaders(cfg.key, { "x-upsert": "true" }),
       body: JSON.stringify({ expiresIn: 120 }),
       signal: fetchTimeout(),
     });

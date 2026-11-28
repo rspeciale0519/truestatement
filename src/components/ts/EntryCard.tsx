@@ -19,9 +19,9 @@ export function TimestampLine({
   if (status === "none") return null;
   if (status === "confirmed") {
     return (
-      <span className={cn("inline-flex items-center gap-1.5 text-sm text-verified", className)}>
+      <span className={cn("inline-flex items-center gap-1.5 text-sm text-ink-2", className)}>
         <CloudCheck size={15} aria-hidden />
-        Timestamped
+        Unverified, check externally
       </span>
     );
   }

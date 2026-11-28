@@ -30,7 +30,6 @@ export async function uploadSnapshot(backup: BackupFile, syncToken: string): Pro
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
-      "x-upsert": "true",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body,
@@ -51,6 +50,25 @@ export async function uploadSnapshot(backup: BackupFile, syncToken: string): Pro
     return { ok: false, message: "Could not start sync." };
   }
   return { ok: true, message: "Encrypted copy saved." };
+}
+
+export async function rotateSyncToken(
+  vaultId: string,
+  previousToken: string,
+  nextToken: string,
+): Promise<boolean> {
+  const response = await fetch("/api/sync", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${previousToken}`,
+    },
+    body: JSON.stringify({ action: "rotate-token", vaultId, token: nextToken }),
+  });
+  if (response.status === 501) {
+    return true;
+  }
+  return response.ok;
 }
 
 export async function downloadSnapshot(vaultId: string, syncToken: string): Promise<BackupFile | null> {

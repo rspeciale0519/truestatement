@@ -22,6 +22,19 @@ describe("share origin guard", () => {
     expect(
       isSharePostAllowed(headers({ origin: "https://evil.example" }), "https://app.example"),
     ).toBe(false);
+    expect(
+      isSharePostAllowed(
+        headers({ "sec-fetch-site": "none", referer: "https://evil.example/share" }),
+        "https://app.example",
+      ),
+    ).toBe(false);
+    expect(
+      isSharePostAllowed(
+        headers({ "sec-fetch-site": "none" }),
+        "https://app.example",
+        "https://evil.example/",
+      ),
+    ).toBe(false);
   });
 });
 

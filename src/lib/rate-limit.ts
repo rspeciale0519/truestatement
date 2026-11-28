@@ -1,3 +1,7 @@
+/**
+ * In-memory, best-effort per-process limiter. It resets on deploy/restart and
+ * is not shared across Vercel instances. Do not treat it as a hard quota.
+ */
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_HITS = 30;
 

@@ -52,6 +52,7 @@ export async function encryptBackup(
     },
     ivBase64: blob.ivBase64,
     ciphertextBase64: blob.ciphertextBase64,
+    aad: true,
   };
 }
 
@@ -64,13 +65,19 @@ export async function decryptBackup(
   }
   const salt = base64ToBytes(file.kdf.saltBase64);
   const key = await deriveKey(passphrase, salt, file.kdf.iterations);
-  const bytes = await decryptBytes(
-    key,
-    {
-      ivBase64: file.ivBase64,
-      ciphertextBase64: file.ciphertextBase64,
-    },
-    backupAad(file.vaultId),
-  );
-  return JSON.parse(new TextDecoder().decode(bytes)) as VaultSnapshot;
+  const blob = {
+    ivBase64: file.ivBase64,
+    ciphertextBase64: file.ciphertextBase64,
+  };
+  const extra = backupAad(file.vaultId);
+  try {
+    const bytes = await decryptBytes(key, blob, extra);
+    return JSON.parse(new TextDecoder().decode(bytes)) as VaultSnapshot;
+  } catch (error) {
+    if (file.aad) {
+      throw error;
+    }
+    const bytes = await decryptBytes(key, { ...blob, legacy: true });
+    return JSON.parse(new TextDecoder().decode(bytes)) as VaultSnapshot;
+  }
 }

@@ -1,7 +1,7 @@
 import { attestationIsValid, isBackdated, requiresAttestation } from "./attestation";
 import { base64ToBytes } from "./bytes";
 import { computeEntryHash, hashMaterial, sha256Hex } from "./hash";
-import { otsBitcoinAttested, otsConfirmsHash, parseOtsProof } from "./ots";
+import { otsConfirmsHash, parseOtsProof } from "./ots";
 import { parseRfc3161, rfc3161TimeNear } from "./rfc3161";
 import type {
   AttachmentMeta,
@@ -160,7 +160,10 @@ export async function verifyTimestampProof(
         message: "RFC 3161 generation time is not near the seal time",
       };
     }
-    return null;
+    return {
+      severity: "warning",
+      message: "RFC 3161 token is unverified, check externally",
+    };
   }
   const ots = parseOtsProof(bytes);
   if (!ots || !otsConfirmsHash(bytes, hash)) {
@@ -169,18 +172,9 @@ export async function verifyTimestampProof(
       message: "Timestamp proof does not bind to this entry hash",
     };
   }
-  if (otsBitcoinAttested(bytes) || proof.status === "confirmed") {
-    if (proof.status === "confirmed" && !ots.bitcoin) {
-      return {
-        severity: "break",
-        message: "Timestamp is marked confirmed but has no Bitcoin attestation",
-      };
-    }
-    return null;
-  }
   return {
     severity: "warning",
-    message: "OpenTimestamps proof is submitted but not yet on Bitcoin",
+    message: "OpenTimestamps proof is unverified, check externally",
   };
 }
 

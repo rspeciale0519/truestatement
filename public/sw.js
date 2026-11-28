@@ -11,13 +11,29 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-function isSharePostAllowed(headers, selfOrigin) {
+function originOf(url) {
+  if (!url || url === "null") {
+    return null;
+  }
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
+function isSharePostAllowed(headers, selfOrigin, referrer) {
   const site = (headers.get("sec-fetch-site") || "").toLowerCase();
   if (site === "cross-site" || site === "same-site") {
     return false;
   }
   const origin = headers.get("origin");
   if (origin && origin !== "null" && origin !== selfOrigin) {
+    return false;
+  }
+  const ref = referrer || headers.get("referer") || headers.get("referrer");
+  const refOrigin = originOf(ref);
+  if (refOrigin && refOrigin !== selfOrigin) {
     return false;
   }
   return true;
@@ -85,7 +101,7 @@ self.addEventListener("fetch", (event) => {
 });
 
 async function handleShare(request) {
-  if (!isSharePostAllowed(request.headers, self.location.origin)) {
+  if (!isSharePostAllowed(request.headers, self.location.origin, request.referrer)) {
     return new Response("Forbidden", { status: 403 });
   }
   const form = await request.formData();

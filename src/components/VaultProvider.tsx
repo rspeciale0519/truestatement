@@ -8,7 +8,7 @@ import { buildVerificationExport } from "@/lib/export-json";
 import { buildRecordPdf } from "@/lib/pdf";
 import { RestoreError } from "@/lib/restore";
 import { safePreviewType } from "@/lib/safe-mime";
-import { uploadSnapshot } from "@/lib/sync";
+import { rotateSyncToken, uploadSnapshot } from "@/lib/sync";
 import { stampHash } from "@/lib/timestamps";
 import type { Attestation, Child, Draft, IntegrityReport, SealedEntry, Settings, VaultMeta } from "@/lib/types";
 import { emptyDraft } from "@/lib/draft";
@@ -62,6 +62,9 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     setError(null);
     try {
       const vault = await unlockVault(passphrase);
+      if (vault.replacedSyncToken && vault.replacedSyncToken !== vault.syncToken) {
+        await rotateSyncToken(vault.meta.vaultId, vault.replacedSyncToken, vault.syncToken);
+      }
       publish(vault);
       setStatus("unlocked");
     } catch (err) {
@@ -348,6 +351,9 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       }
       const parsed = JSON.parse(await file.text()) as import("@/lib/types").BackupFile;
       const reopened = await restoreFromBackup(vault, passphrase, parsed, replace ? "replace" : "apply");
+      if (reopened.replacedSyncToken && reopened.replacedSyncToken !== reopened.syncToken) {
+        await rotateSyncToken(reopened.meta.vaultId, reopened.replacedSyncToken, reopened.syncToken);
+      }
       publish(reopened);
       setStatus("unlocked");
     });

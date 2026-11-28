@@ -35,6 +35,8 @@ export interface OpenVault {
   children: Child[];
   draft: Draft | null;
   settings: Settings;
+  /** Previous sync token after a salt/KDF change; rotate the server hash with this. */
+  replacedSyncToken?: string;
 }
 
 async function persistOpen(open: OpenVault): Promise<void> {
@@ -58,6 +60,7 @@ export async function createVault(passphrase: string, displayName: string): Prom
     verifierIvBase64: verifier.ivBase64,
     verifierCtBase64: verifier.ciphertextBase64,
     createdAt: new Date().toISOString(),
+    aadBound: true,
   };
   const settings: Settings = {
     displayName: displayName.trim(),
@@ -74,6 +77,7 @@ async function migrateKdf(open: OpenVault, passphrase: string): Promise<OpenVaul
   if (open.meta.iterations === KDF_ITERATIONS) {
     return open;
   }
+  const previousToken = open.syncToken;
   const salt = randomBytes(16);
   const { key, syncToken } = await deriveVaultSecrets(passphrase, salt, KDF_ITERATIONS);
   const verifier = await makeVerifier(key, open.meta.vaultId);
@@ -89,19 +93,20 @@ async function migrateKdf(open: OpenVault, passphrase: string): Promise<OpenVaul
     ...open,
     key,
     syncToken,
+    replacedSyncToken: previousToken,
     meta: {
       ...open.meta,
       saltBase64: bytesToBase64(salt),
       iterations: KDF_ITERATIONS,
       verifierIvBase64: verifier.ivBase64,
       verifierCtBase64: verifier.ciphertextBase64,
+      aadBound: true,
     },
   };
-  await persistOpen(next);
-  await clearFiles();
   for (const file of files) {
     await saveFile(next.key, next.meta.vaultId, file.id, file.bytes);
   }
+  await persistOpen(next);
   return next;
 }
 
@@ -118,20 +123,42 @@ export async function unlockVault(passphrase: string): Promise<OpenVault> {
     base64ToBytes(meta.saltBase64),
     meta.iterations,
   );
-  const ok = await verifyPassphrase(key, {
+  const verifier = {
     ivBase64: meta.verifierIvBase64,
     ciphertextBase64: meta.verifierCtBase64,
-  }, meta.vaultId);
-  if (!ok) {
-    throw new Error("That passphrase does not unlock this vault");
+  };
+  const okAad = await verifyPassphrase(key, verifier, meta.vaultId);
+  const legacy = !okAad;
+  if (legacy) {
+    const okLegacy = await verifyPassphrase(key, { ...verifier, legacy: true });
+    if (!okLegacy) {
+      throw new Error("That passphrase does not unlock this vault");
+    }
   }
   const [entries, children, draft, settings] = await Promise.all([
-    loadEntries(key, meta.vaultId),
-    loadChildren(key, meta.vaultId),
-    loadDraft(key, meta.vaultId),
-    loadSettings(key, meta.vaultId),
+    loadEntries(key, meta.vaultId, legacy),
+    loadChildren(key, meta.vaultId, legacy),
+    loadDraft(key, meta.vaultId, legacy),
+    loadSettings(key, meta.vaultId, legacy),
   ]);
-  const open: OpenVault = { key, syncToken, meta, entries, children, draft, settings };
+  let nextMeta = meta.aadBound ? meta : { ...meta, aadBound: true };
+  if (legacy || !meta.aadBound) {
+    const bound = await makeVerifier(key, meta.vaultId);
+    nextMeta = {
+      ...nextMeta,
+      verifierIvBase64: bound.ivBase64,
+      verifierCtBase64: bound.ciphertextBase64,
+      aadBound: true,
+    };
+    await saveMeta(nextMeta);
+  }
+  if (legacy) {
+    const ids = await listFileIds();
+    for (const id of ids) {
+      await loadFile(key, meta.vaultId, id, true);
+    }
+  }
+  const open: OpenVault = { key, syncToken, meta: nextMeta, entries, children, draft, settings };
   return migrateKdf(open, passphrase);
 }
 

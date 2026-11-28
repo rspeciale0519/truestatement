@@ -16,9 +16,11 @@ create table if not exists public.vault_auth (
 alter table public.vault_snapshots enable row level security;
 alter table public.vault_auth enable row level security;
 
-insert into storage.buckets (id, name, public)
-values ('vault-backups', 'vault-backups', false)
-on conflict (id) do nothing;
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('vault-backups', 'vault-backups', false, 33554432, '{application/json}')
+on conflict (id) do update
+set file_size_limit = excluded.file_size_limit,
+    allowed_mime_types = excluded.allowed_mime_types;
 
 -- Access is through the Next.js /api/sync route using the service role key.
 -- Do not expose the service role key to the browser.
